@@ -136,11 +136,43 @@ Alpha blending preserves antialiased edges on transparent logos.
 - [x] Guide users through navigation, full screen, pause and editing in
       four slides. Put the GUI quick start before the JSON example.
 
-### Proposed usability check
+### Usability check
 
-Ask first-time users to create and save a two-slide talk, present it, pause,
-resume and exit full screen without coaching. Record time, requests for help
-and accidental changes to the audience output. Repeat with one and two screens.
+- [ ] Ask first-time users to create and save a two-slide talk, present it,
+      pause, resume and exit full screen without coaching. Test with one and
+      two screens. Record time, requests for help and unintended output changes.
+
+## Milestone 8 — Presentation management
+
+- [ ] Navigate between slides in the editor without losing pending edits.
+- [ ] Add, duplicate and delete slides, keeping each slide's reveal steps together.
+- [ ] Reorder slides by drag and drop.
+- [ ] Save the current deck with Ctrl+S and keep Save As for creating copies.
+- [ ] Offer Save, Discard and Cancel before losing unsaved changes.
+- [ ] Choose a slide background colour or image in the editor.
+- [ ] Edit per-deck break screen overrides visually. Show inherited values
+      and allow individual fields to revert to the base profile.
+
+## Milestone 9 — Design and templates
+
+- [ ] Define master slides for shared layouts and styling.
+- [ ] Create reusable corporate design templates with fonts, colours and logos.
+- [ ] Configure headers and footers.
+- [ ] Add automatic slide numbering.
+
+## Milestone 10 — Presentation tools
+
+- [ ] Point to slide content with a virtual laser pointer.
+- [ ] Draw freehand annotations during a presentation.
+- [ ] Extend the presenter timer with a countdown and time warnings.
+- [ ] Show keyboard shortcuts with F1.
+
+## Milestone 11 — Release 1.0
+
+- [ ] Provide German and English user interfaces.
+- [ ] Add a desktop launcher and file associations.
+- [ ] Provide installation packages.
+- [ ] Run stability and long-duration playback tests.
 
 ## Bugs
 
