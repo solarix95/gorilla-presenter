@@ -1,46 +1,40 @@
 #ifndef GOPRGEOMETRYBUFFER_H
 #define GOPRGEOMETRYBUFFER_H
 
-#include <QOpenGLFunctions>
+#include <libqtr3d/qtr3dtypes.h>
 #include <QImage>
 #include <QList>
 #include <QObject>
 
 class GoPrImageStream;
+class Qtr3dWidget;
+class Qtr3dMesh;
+class Qtr3dGeometryState;
+class QMatrix4x4;
+
 class GoPrGeometryBuffer : public QObject
 {
-   Q_OBJECT
 public:
-    GoPrGeometryBuffer();
+    explicit GoPrGeometryBuffer(Qtr3dWidget &viewer);
+    ~GoPrGeometryBuffer() override;
 
-    void init(const QString &fname);
-    void init(const QImage  &slide);
-    void init(GoPrImageStream *slide);
+    void init(const QImage &slide, Qtr3d::AlphaMode alphaMode = Qtr3d::AlphaMode::Mask);
+    void init(GoPrImageStream *stream);
     bool animate();
-    void destroy();
-
-    inline QSize  imageSize() const       { return mCurrentImage.size(); }
-    inline float  imageRatio() const      { return mCurrentImage.height() != 0 ? (mCurrentImage.width()/(float)mCurrentImage.height()) : 0.0f; }
-    inline GLuint vertexBufferId()  const { return mVertexBufferId;  }
-    inline GLuint elementBufferId() const { return mElementBufferId; }
-    inline GLuint textureId() const       { return mTextureId;       }
-
-private slots:
-    void updateBuffer(const QImage &image);
+    void render(QMatrix4x4 view, bool preview = false);
+    void endPreview();
+    float imageRatio() const { return mRatio; }
 
 private:
-    void initBuffer();
-    void releaseGlIds();
-
-    GLuint mVertexBufferId;
-    GLuint mElementBufferId;
-    GLuint mTextureId;
-
-    QImage           mCurrentImage;
-    GoPrImageStream *mStream;
-    bool             mCurrentUpdated;
+    Qtr3dWidget &mViewer;
+    Qtr3dMesh *mMesh;
+    Qtr3dGeometryState *mState;
+    Qtr3dGeometryState *mPreview = nullptr;
+    GoPrImageStream *mStream = nullptr;
+    QImage mPendingFrame;
+    float mRatio = 1.0f;
 };
 
-typedef QList<GoPrGeometryBuffer*>  GoPrGeometryBuffers;
+typedef QList<GoPrGeometryBuffer*> GoPrGeometryBuffers;
 
 #endif // GOPRGEOMETRYBUFFER_H

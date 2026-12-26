@@ -4,20 +4,35 @@
 #
 #-------------------------------------------------
 
-QT       += core gui
+isEmpty(LIBQTR3D_PATH): LIBQTR3D_PATH = $$clean_path($$PWD/../../libqtr3d)
+!include($$LIBQTR3D_PATH/libqtr3d.pro): error("Set LIBQTR3D_PATH to the libqtr3d checkout")
+INCLUDEPATH += $$PWD
 CONFIG   += debug
 
-LIBS     += -lopencv_video -lopencv_core -lopencv_highgui -lopencv_videoio
+# Prefer an explicit include path over system installations.
+opencvPaths = $$INCLUDEPATH /usr/include/opencv4 /usr/local/include/opencv4
+for(opencvPath, opencvPaths) {
+    exists($$opencvPath/opencv2/videoio.hpp) {
+        CONFIG += with_opencv
+        INCLUDEPATH *= $$opencvPath
+        break()
+    }
+}
 
-greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
+with_opencv {
+    DEFINES += WITH_OPENCV
+    LIBS += -lopencv_videoio -lopencv_core
+
+    SOURCES += streams/gopropencvstream.cc \
+               streams/gopropencvsource.cc
+    HEADERS += streams/gopropencvstream.h \
+               streams/gopropencvsource.h
+}
 
 TARGET = gorilla-presenter
 TEMPLATE = app
 
-QMAKE_CXXFLAGS += -std=c++11
-
 SOURCES += main.cpp\
-    goprshader.cc \
     goprgeometrybuffer.cc \
     goprpresentation.cc \
     goprplayer.cc \
@@ -25,23 +40,24 @@ SOURCES += main.cpp\
     goprstandardrenderer.cc \
     goprabstractsource.cc \
     goprfilesource.cc \
+    goprdecktools.cc \
+    gopricons.cc \
+    goprslideeditor.cc \
     transitions/goprtransition.cc \
     transitions/goprslidetransition.cc \
     transitions/goprcubetransition.cc \
     gopropenglviewer.cc \
     transitions/goprrotatetransition.cc \
     goprstackmodel.cc \
+    goprbreakframe.cc \
+    goprpresenterview.cc \
     goprcontroller.cc \
     goprlogo.cc \
     goprlogoanimation.cc \
     goprtextdocument.cc \
-    streams/gopropencvstream.cc \
-    streams/goprimagestream.cc \
-    streams/gopropencvsource.cc \
-    utils/goprterminator.cc
+    streams/goprimagestream.cc
 
 HEADERS  += \
-    goprshader.h \
     goprgeometrybuffer.h \
     goprpresentation.h \
     goprplayer.h \
@@ -49,20 +65,22 @@ HEADERS  += \
     goprstandardrenderer.h \
     goprabstractsource.h \
     goprfilesource.h \
+    goprdecktools.h \
+    gopricons.h \
     transitions/goprtransition.h \
     transitions/goprslidetransition.h \
     transitions/goprcubetransition.h \
     gopropenglviewer.h \
     transitions/goprrotatetransition.h \
     goprstackmodel.h \
+    goprbreakframe.h \
+    goprbreakprofile.h \
+    goprpresenterview.h \
     goprcontroller.h \
     goprlogo.h \
     goprlogoanimation.h \
     goprtextdocument.h \
-    streams/gopropencvstream.h \
     streams/goprimagestream.h \
-    streams/gopropencvsource.h \
-    utils/goprterminator.h \
     utils/about.h
 
 FORMS    += gopreditor.ui

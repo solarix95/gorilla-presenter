@@ -11,6 +11,9 @@ namespace Ui {
 class GoPrEditor;
 }
 
+class QPushButton;
+class GoPrPresenterView;
+class GoPrDeckTools;
 class GoPrAbstractSource;
 class GoPrAbstractRenderer;
 class GoPrController : public QWidget
@@ -36,15 +39,25 @@ protected:
 private slots:
     void showProjector();
     void showAbout();
-    void selectLiveImage();
-    void selectLogo();
+    void openPresentation();
+    void newPresentation();
 
 private:
+    bool loadPresentation(const QString &path);
+    void refreshNavigation();
+    void refreshScreens();
+
     Ui::GoPrEditor *ui;
 
     GoPrAbstractRenderer *mRenderer;
     GoPrPlayer            mPlayer;
     GoPrOpenglViewer     *mOpenGlViewer;
+    GoPrPresenterView    *mPresenter;
+    QPushButton          *mSourceSwitch;
+    GoPrDeckTools        *mDeckTools;
+    bool                  mPaused = false;
+    bool                  mTransitioning = false;
+    QTimer                mAdvance;
 };
 
 #endif // GOPREDITOR_H

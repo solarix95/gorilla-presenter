@@ -1,8 +1,10 @@
 #include <QDebug>
 #include <QFont>
 #include <QTextDocument>
+#include <QTextCursor>
 #include "goprtextdocument.h"
 #include "goprstandardrenderer.h"
+#include "streams/goprimagestream.h"
 #include "goprpresentation.h"
 
 //-------------------------------------------------------------------------------------------------
@@ -18,7 +20,7 @@ QImage GoPrStandardRenderer::render(const GoPrPresentation &presentation, int sl
     QPainter p(&slide);
     renderSlide(p, slide.rect().size(), presentation, slideIndex);
 
-    prepareImageForShader(slide,presentation, slideIndex);
+    compositeBackground(slide,presentation, slideIndex);
     return slide;
 }
 
@@ -28,9 +30,16 @@ QImage GoPrStandardRenderer::createBackground(const GoPrPresentation &p, int sli
     QImage slide(p.attribute("size", QSize(800,600)),QImage::Format_ARGB32);
 
     QString background = p.slideString(slideIndex,"background",QString()).toString();
-    if (background.toLower().endsWith(".jpg") || background.toLower().endsWith(".png")) {
+    // A stream reaches the static renderer only when playback is unavailable.
+    if (!GoPrImageStream::source(background).isEmpty()) {
+        slide.fill(p.slideColor(slideIndex, "clearcolor", Qt::white));
+    } else if (background.toLower().endsWith(".jpg") || background.toLower().endsWith(".png")) {
         QImage backgroundImage = QImage::fromData(QByteArray::fromBase64(p.resourceContent(background, true).toLatin1()));
-        slide = backgroundImage.scaled(slide.size());
+        // Preserve the text layer even if a background file is missing.
+        if (backgroundImage.isNull())
+            slide.fill(p.slideColor(slideIndex, "clearcolor", Qt::white));
+        else
+            slide = backgroundImage.scaled(slide.size());
     } else {
         slide.fill(backgroundColor("background",p,slideIndex));
     }
@@ -48,10 +57,29 @@ QColor GoPrStandardRenderer::backgroundColor(const QString &key, const GoPrPrese
 void GoPrStandardRenderer::renderSlide(QPainter &p, const QSize &size, const GoPrPresentation &presentation, int slideIndex)
 {
     renderByTextDocument(p,size,presentation,slideIndex);
+
+    // Normalised centres keep placement independent of the canvas resolution.
+    const auto pictures = presentation.slideString(slideIndex, "images").toList();
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    for (const auto &entry : pictures) {
+        const auto picture = entry.toMap();
+        const double width = picture.value("width").toDouble() * size.width();
+        if (width <= 0 || width > size.width())
+            continue;
+        const auto name = picture.value("src").toString();
+        const auto data = presentation.resourceContent(name, true);
+        const auto image = QImage::fromData(QByteArray::fromBase64(data.toLatin1()));
+        if (image.isNull())
+            continue;
+        QRectF target(0, 0, width, width * image.height() / image.width());
+        target.moveCenter(QPointF(picture.value("x").toDouble() * size.width(),
+                                  picture.value("y").toDouble() * size.height()));
+        p.drawImage(target, image);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrStandardRenderer::prepareImageForShader(QImage &image, const GoPrPresentation &presentation,int slideIndex)
+void GoPrStandardRenderer::compositeBackground(QImage &image, const GoPrPresentation &presentation,int slideIndex)
 {
     if (!image.hasAlphaChannel())
         return;
@@ -73,7 +101,8 @@ void GoPrStandardRenderer::prepareImageForShader(QImage &image, const GoPrPresen
 //-------------------------------------------------------------------------------------------------
 void GoPrStandardRenderer::renderByTextDocument(QPainter &p, const QSize &size, const GoPrPresentation &presentation, int slideIndex)
 {
-    int scaleUp = presentation.slideString(presentation.currentSlide(),"html-scale","1").toInt();
+    // A missing or invalid scale must not cause division by zero in page layout.
+    const int scaleUp = qMax(1, presentation.slideString(slideIndex, "html-scale", "1").toInt());
 
     // QTextDocument doc;
     GoPrTextDocument doc(presentation);
@@ -81,10 +110,29 @@ void GoPrStandardRenderer::renderByTextDocument(QPainter &p, const QSize &size, 
 
     doc.setDefaultStyleSheet(presentation.slideString(slideIndex,"htmlstyle",QString("")).toString());
 
-    QString htmlText = presentation.slideString(slideIndex,QString("html")).toString();
-    if (htmlText.toLower().endsWith(".html"))
-        htmlText = presentation.resourceContent(htmlText, false);
-    doc.setHtml(htmlText);
+    const int visible = presentation.slideString(slideIndex, "_visibleFragments").toInt();
+    const auto fragments = presentation.slideString(slideIndex, "reveal").toList();
+    QString extra;
+    for (int i = 0; i < visible; ++i)
+        extra += fragments.at(i).toString();
+
+    QString markdown = presentation.slideString(slideIndex, "markdown").toString();
+    if (!markdown.isEmpty()) {
+        if (!markdown.contains('\n') && markdown.endsWith(".md", Qt::CaseInsensitive))
+            markdown = presentation.resourceContent(markdown, false);
+        doc.setMarkdown(markdown);
+        if (!extra.isEmpty()) {
+            QTextCursor cursor(&doc);
+            cursor.movePosition(QTextCursor::End);
+            cursor.insertBlock();
+            cursor.insertHtml(extra);
+        }
+    } else {
+        QString html = presentation.slideString(slideIndex, "html").toString();
+        if (html.endsWith(".html", Qt::CaseInsensitive))
+            html = presentation.resourceContent(html, false);
+        doc.setHtml(html + extra);
+    }
 
     float startX = (size.width()  - doc.size().width()*scaleUp)  / 2;
     float startY = (size.height() - doc.size().height()*scaleUp) / 2;
@@ -92,7 +140,7 @@ void GoPrStandardRenderer::renderByTextDocument(QPainter &p, const QSize &size, 
     p.save();
     p.translate(startX,startY);
     p.scale(scaleUp,scaleUp);
-    p.setRenderHints(QPainter::TextAntialiasing | QPainter::HighQualityAntialiasing | QPainter::SmoothPixmapTransform	| QPainter::Antialiasing, true);
+    p.setRenderHints(QPainter::TextAntialiasing | QPainter::SmoothPixmapTransform	| QPainter::Antialiasing, true);
     doc.drawContents(&p,QRectF(0,0,size.width()*scaleUp,size.height()*scaleUp));
     p.restore();
 }

@@ -47,6 +47,7 @@ public:
 signals:
     void currentChanged(GoPrPresentation *p, int fromIndex, int toIndex);
     void changed(int slide);
+    void resourceUnavailable(const QString &name) const;
 
 private:
     QVariantMap           mAttributs;

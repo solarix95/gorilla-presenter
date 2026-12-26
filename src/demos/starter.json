@@ -1,0 +1,12 @@
+{
+  "settings": {
+    "size": "1280x720",
+    "background": "#ffffff",
+    "clearcolor": "#ffffff",
+    "html-scale": 3
+  },
+  "slides": [
+    { "html": "<h1>My presentation</h1><p>My name</p>" },
+    { "html": "<h1>Key points</h1><ul><li>First idea</li><li>Second idea</li></ul>" }
+  ]
+}

@@ -1,23 +1,26 @@
 #ifndef GOPROPENGLPLAYER_H
 #define GOPROPENGLPLAYER_H
 
-#include <QOpenGLWidget>
+#include <libqtr3d/qtr3dwidget.h>
 #include <QWheelEvent>
 #include <QKeyEvent>
 #include <QTimer>
 #include <QColor>
-#include "gopropenglviewer.h"
-#include "goprshader.h"
 #include "goprgeometrybuffer.h"
 #include "goprlogoanimation.h"
 #include "transitions/goprtransition.h"
 
 class GoPrImageStream;
-class GoPrOpenglViewer : public QOpenGLWidget
+class GoPrOpenglViewer : public Qtr3dWidget
 {
     Q_OBJECT
 public:
     GoPrOpenglViewer();
+    ~GoPrOpenglViewer() override;
+    QColor slideColor() const { return mTargetColor; }
+
+    // Legacy logo JSON specifies degrees per animation tick.
+    static constexpr int AnimationTickMs = 10;
 
     enum Transition {
         Slide,
@@ -26,13 +29,16 @@ public:
     };
 
 protected:
-    virtual void initializeGL();
-    virtual void paintGL();
+    void preparePainting() override;
     virtual void wheelEvent(QWheelEvent *);
     virtual void keyPressEvent(QKeyEvent *e);
 
 signals:
     void viewerReady();
+    void transitioningChanged(bool active);
+    void pausedChanged(bool paused);
+    void slideColorChanged(const QColor &color);
+    void transitionChanged(int transitionType);
     void requestNextSlide();
     void requestPreviousSlide();
     void requestNextPresentation();
@@ -49,7 +55,9 @@ public slots:
     void toColor(QColor background);
     void setShader(int index);
     void setTransition(int transitionType);
-    void loadLogoByJson(const QString &jsonFile);
+    void setTransitionDuration(int ms) { mDurationMs = ms; }
+    void setBreakScreen(const QJsonArray &logos, const QColor &background);
+    void setPaused(bool paused);
 
 private slots:
     void animate();
@@ -60,13 +68,16 @@ private:
     void createTransition(GoPrGeometryBuffer *fromBuffer, GoPrGeometryBuffer *toBuffer, GoPrTransition::Direction d);
     void createTransition();
     void cleanupTransitions();
+    void drawPreviewBackground(const QColor &color);
 
-    GoPrShader         *mShaderFlat;
-    GoPrShader         *mShaderPhong;
-    GoPrShader         *mShaderCurrent;
+    bool                mPhong = false;
     GoPrTransitions     mTransitions;
     GoPrLogoAnimation   mLogoAnimation;
 
+    Qtr3dMesh          *mBackdrop = nullptr;
+    Qtr3dGeometryState *mBackdropState = nullptr;
+    QColor              mBackdropColor;
+    QColor              mBreakColor;
     QColor              mCurrentColor;
     QColor              mTargetColor;
 
@@ -74,6 +85,8 @@ private:
     int                 mPosIndex;
     float               mCurrentZ;
     Transition          mTransitionType;
+    int                 mDurationMs = GoPrTransition::DefaultDurationMs;
+    bool                mTransitioning = false;
 };
 
 #endif // GOPROPENGLPLAYER_H

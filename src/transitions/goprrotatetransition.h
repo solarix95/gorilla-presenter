@@ -8,7 +8,7 @@ class GoPrRotateTransition : public GoPrTransition
 public:
     GoPrRotateTransition(GoPrGeometryBuffer *from, GoPrGeometryBuffer *to, GoPrTransition::Direction d);
 
-    virtual void render(GoPrShader *shader, const QMatrix4x4 &modelView);
+    virtual void render(const QMatrix4x4 &modelView);
 };
 
 #endif // GOPRROTATETRANSITION_H

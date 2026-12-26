@@ -15,7 +15,11 @@ void GoPrFileSource::loadFile(const QString &filename)
     if (!presentation())
         return;
     QFile f(filename);
-    f.open(QIODevice::ReadOnly);
+    mError.clear();
+    if (!f.open(QIODevice::ReadOnly)) {
+        mError = f.errorString();
+        return;
+    }
     presentation()->fromJson(f.readAll());
 }
 

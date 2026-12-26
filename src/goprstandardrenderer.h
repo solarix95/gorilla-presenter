@@ -15,7 +15,7 @@ private:
     QImage createBackground(const GoPrPresentation &presentation, int slideIndex);
     QColor backgroundColor(const QString &key, const GoPrPresentation &presentation, int slideIndex) const;
     void   renderSlide(QPainter &p, const QSize &size, const GoPrPresentation &presentation,int slideIndex);
-    void   prepareImageForShader(QImage &image, const GoPrPresentation &presentation,int slideIndex);
+    void   compositeBackground(QImage &image, const GoPrPresentation &presentation,int slideIndex);
 
     void   renderByTextDocument(QPainter &p, const QSize &size, const GoPrPresentation &presentation,int slideIndex);
     void   renderByWebView(QPainter &p, const QSize &size, const GoPrPresentation &presentation,int slideIndex);

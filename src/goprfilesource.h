@@ -8,6 +8,7 @@ class GoPrFileSource : public GoPrAbstractSource
 public:
     GoPrFileSource(const QString &filename);
 
+    QString errorString() const { return mError; }
     void loadFile(const QString &filename);
 
     virtual QString name() const;
@@ -19,6 +20,7 @@ public:
 
 private:
     QString mSourceFileName;
+    QString mError;
 };
 
 #endif // GOPRFILESOURCE_H

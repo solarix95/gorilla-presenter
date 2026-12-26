@@ -2,12 +2,11 @@
 #include <QJsonDocument>
 #include "goprlogoanimation.h"
 #include "streams/goprimagestream.h"
-#include "streams/gopropencvstream.h"
 
 #include "goprfilesource.h"
-#include "goprshader.h"
 //-------------------------------------------------------------------------------------------------
-GoPrLogoAnimation::GoPrLogoAnimation()
+GoPrLogoAnimation::GoPrLogoAnimation(Qtr3dWidget &viewer)
+    : mViewer(viewer)
 {
 }
 
@@ -31,7 +30,7 @@ bool GoPrLogoAnimation::fromJson(const QByteArray &buffer)
 //-------------------------------------------------------------------------------------------------
 bool GoPrLogoAnimation::fromVariant(const QVariant &variant)
 {
-    if (variant.type() != QVariant::Map)
+    if (variant.userType() != QMetaType::QVariantMap)
         return false;
     QVariantMap map = variant.toMap();
     if (!map.contains("logos"))
@@ -77,34 +76,39 @@ void GoPrLogoAnimation::addLogo(const GoPrLogo &logo)
 
     GoPrGeometryBuffers buffers;
 
+    // Blending preserves partial coverage along antialiased logo edges.
+    const auto logoAlpha = Qtr3d::AlphaMode::Blend;
+
     // Front
     QString streamName = GoPrImageStream::source(mLogos.last().front);
     QString frontFile   = GoPrFileSource::findFile(mLogos.last().front, mSourceFileName);
-    buffers << new GoPrGeometryBuffer();
+    buffers << new GoPrGeometryBuffer(mViewer);
     if (streamName.isEmpty()) {
-        buffers.last()->init(QImage(frontFile));
+        buffers.last()->init(QImage(frontFile), logoAlpha);
     } else {
         QString localFile = GoPrFileSource::findFile(streamName,mSourceFileName);
-        buffers.last()->init(new GoPrOpenCvStream(localFile.isEmpty() ? streamName : localFile));
+        if (auto *stream = GoPrImageStream::create(localFile.isEmpty() ? streamName : localFile))
+            buffers.last()->init(stream);
     }
 
     // Back
     streamName       = GoPrImageStream::source(mLogos.last().back);
     QString backFile = GoPrFileSource::findFile(mLogos.last().back, mSourceFileName);
-    buffers << new GoPrGeometryBuffer();
+    buffers << new GoPrGeometryBuffer(mViewer);
     if (streamName.isEmpty()) {
-        buffers.last()->init(backFile.isEmpty() ? QImage(frontFile).mirrored(true,false) : QImage(backFile));
+        buffers.last()->init(backFile.isEmpty() ? QImage(frontFile).mirrored(true, false) : QImage(backFile),
+                             logoAlpha);
     } else {
         QString localFile = GoPrFileSource::findFile(streamName,mSourceFileName);
-        buffers << new GoPrGeometryBuffer();
-        buffers.last()->init(new GoPrOpenCvStream(localFile.isEmpty() ? streamName : localFile));
+        if (auto *stream = GoPrImageStream::create(localFile.isEmpty() ? streamName : localFile))
+            buffers.last()->init(stream);
     }
 
     mBuffers << buffers;
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrLogoAnimation::render(GoPrShader *shader, const QMatrix4x4 &modelView)
+void GoPrLogoAnimation::render(const QMatrix4x4 &modelView)
 {
     Q_ASSERT(mLogos.count() == mBuffers.count());
     for (int i=0; i<mLogos.count(); i++) {
@@ -114,10 +118,10 @@ void GoPrLogoAnimation::render(GoPrShader *shader, const QMatrix4x4 &modelView)
         view.rotate(mTurnStates[i].y(),0,1,0);
         view.rotate(mTurnStates[i].z(),0,0,1);
         view.scale(mLogos[i].scale);
-        shader->drawBuffer(*mBuffers[i].first(),view);
+        mBuffers[i].first()->render(view);
         if (mBuffers[i].count() > 1) {
             view.rotate(180,0,1,0);
-            shader->drawBuffer(*mBuffers[i][1],view);
+            mBuffers[i][1]->render(view);
         }
     }
 }
@@ -149,3 +153,12 @@ bool GoPrLogoAnimation::animate()
 
 
 
+//-------------------------------------------------------------------------------------------------
+void GoPrLogoAnimation::clear()
+{
+    for (const auto &buffers : mBuffers)
+        qDeleteAll(buffers);
+    mBuffers.clear();
+    mLogos.clear();
+    mTurnStates.clear();
+}

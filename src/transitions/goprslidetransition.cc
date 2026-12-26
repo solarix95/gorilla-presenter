@@ -1,5 +1,4 @@
 #include <QDebug>
-#include "goprshader.h"
 #include "transitions/goprslidetransition.h"
 #include "goprgeometrybuffer.h"
 
@@ -11,9 +10,8 @@ GoPrSlideTransition::GoPrSlideTransition(GoPrGeometryBuffer *from, GoPrGeometryB
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrSlideTransition::render(GoPrShader *shader, const QMatrix4x4 &modelView)
+void GoPrSlideTransition::render(const QMatrix4x4 &modelView)
 {
-    Q_ASSERT(shader);
     Q_ASSERT(toBuffer());
 
     int distance = 4;
@@ -21,10 +19,10 @@ void GoPrSlideTransition::render(GoPrShader *shader, const QMatrix4x4 &modelView
     if (fromBuffer()) {
         toView = modelView;
         toView.translate(normDirection()*-1*distance*animationState(),0,0);
-        shader->drawBuffer(*fromBuffer(), toView);
+        fromBuffer()->render(toView, fromBuffer() == toBuffer());
     }
 
     toView = modelView;
     toView.translate(normDirection()*(distance - (distance*animationState())),0,0);
-    shader->drawBuffer(*toBuffer(), toView);
+    toBuffer()->render(toView);
 }

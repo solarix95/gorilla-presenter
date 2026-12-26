@@ -2,30 +2,23 @@
 #define GOPROPENCVSOURCE_H
 
 #include <QThread>
-#include "opencv2/opencv.hpp"
 
 class GoPrOpenCvSource : public QThread
 {
     Q_OBJECT
 public:
-    explicit GoPrOpenCvSource();
-
-    void init(const QString &source);
+    explicit GoPrOpenCvSource(const QString &source);
+    ~GoPrOpenCvSource() override;
 
 signals:
     void nextFrame(const QImage &image);
+    void failed(const QString &message);
 
 protected:
-    virtual void run();
-
-private slots:
-    bool initCapture();
-    void emitStartImage();
-    void grab();
+    void run() override;
 
 private:
-    QString mSource;
-    cv::VideoCapture *mCap;
+    const QString mSource;
 };
 
 #endif // GOPROPENCVSOURCE_H

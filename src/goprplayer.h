@@ -2,6 +2,7 @@
 #define GOPRPLAYER_H
 
 #include <QObject>
+#include <QPointer>
 #include <QColor>
 #include "goprpresentation.h"
 
@@ -33,9 +34,14 @@ signals:
     void slideTo(GoPrImageStream *stream);
     void slideFrom(GoPrImageStream *stream);
     void requestBackground(QColor c);
+    void playbackMessage(const QString &text);
+    void cameraReady();
+    void cameraFailed(const QString &message);
 
 public slots:
     void init();
+    void showCamera(int index);
+    void showPresentation();
     void nextPresentation();
     void prevPresentation();
     void nextSlide();
@@ -46,11 +52,14 @@ private slots:
     void renderCurrentSlide(int direction);
 
 private:
+    void    stopCamera();
     void    applyCurrentSlide(int direction);
     QString currentStream() const;
 
     int                     mCurrentPresentation;
-    int                     mfromSlide;
+    QPointer<GoPrImageStream> mCamera;
+    QPointer<GoPrImageStream> mSlideStream;
+    bool                    mCameraVisible = false;
 
     GoPrPresentations       mPresentationStack;
     GoPrAbstractRenderer   *mRenderer;

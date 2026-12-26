@@ -12,9 +12,12 @@ public:
     virtual void init();
     virtual void stop();
 
+    static GoPrImageStream *create(const QString &source);
     static QString source(const QString &url);
 
 signals:
+    void ready();
+    void failed(const QString &message);
     void frame(const QImage &nextFrame);
 };
 

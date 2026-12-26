@@ -1,8 +1,10 @@
-
-#include <limits>
-#include <math.h>
-#include <QOpenGLFunctions>
+#include <libqtr3d/qtr3dassets.h>
+#include <libqtr3d/qtr3dcamera.h>
+#include <libqtr3d/qtr3dmesh.h>
+#include <libqtr3d/qtr3dgeometrystate.h>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonObject>
 #include "gopropenglviewer.h"
 #include "transitions/goprslidetransition.h"
 #include "transitions/goprcubetransition.h"
@@ -10,74 +12,98 @@
 
 //-------------------------------------------------------------------------------------------------
 GoPrOpenglViewer::GoPrOpenglViewer()
-    : mTransitionType(Cube)
+    : mLogoAnimation(*this)
+    , mTransitionType(Cube)
 {
     setWindowIcon(QIcon(":resources/icons8-gorilla-50.png"));
     setWindowTitle("Gorilla Projector");
-    mPosZ[0] = mCurrentZ = -7;
-    mPosZ[1] = 1;
+    // Keep the original framing and park the slide behind the camera for breaks.
+    constexpr float presentationZ = -7.0f;
+    constexpr float parkedZ = 1.0f;
+    mPosZ[0] = mCurrentZ = presentationZ;
+    mPosZ[1] = parkedZ;
     mPosIndex = 0;
 
     mCurrentColor = mTargetColor = Qt::white;
     QTimer *t = new QTimer(this);
     connect(t, SIGNAL(timeout()), this, SLOT(animate()));
-    t->start(10);
+    connect(this, &Qtr3dWidget::initialized, this, [this, t]() {
+        // Match the original vertical field of view.
+        constexpr float fieldOfView = 30.0f;
+        camera()->setFov(fieldOfView);
+        camera()->lookAt({0, 0, -1}, {0, 1, 0});
+        setShader(mPhong);
+        emit viewerReady();
+        t->start(AnimationTickMs);
+    });
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrOpenglViewer::initializeGL()
+GoPrOpenglViewer::~GoPrOpenglViewer()
 {
-    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
-
-    f->initializeOpenGLFunctions();
-
-    f->glEnable(GL_DEPTH_TEST);
-    f->glDepthFunc(GL_LEQUAL) ;
-    f->glEnable(GL_CULL_FACE) ;
-    f->glCullFace(GL_BACK);
-
-    mShaderFlat  = new GoPrShader("flat");
-    mShaderPhong = new GoPrShader("phong");
-    mShaderCurrent = mShaderFlat;
-
-    emit viewerReady();
+    // Mesh destruction releases textures and vertex buffers in the viewer context.
+    makeCurrent();
+    mLogoAnimation.clear();
+    if (!mTransitions.isEmpty()) {
+        auto *last = mTransitions.last()->currentBuffer();
+        while (!mTransitions.isEmpty())
+            delete mTransitions.takeFirst()->destroy();
+        delete last;
+    }
+    doneCurrent();
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrOpenglViewer::paintGL()
+void GoPrOpenglViewer::preparePainting()
 {
-    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
+    const bool customBackground = mPosIndex && mBreakColor.isValid();
+    const QColor background = customBackground ? mBreakColor : mCurrentColor;
+    assets()->environment().setClearColor(background);
+    if (mPosIndex && mTransitions.isEmpty())
+        drawPreviewBackground(background);
+    QMatrix4x4 view;
+    view.translate(0, 0, mCurrentZ);
+    mLogoAnimation.render(view);
+    if (!mTransitions.isEmpty())
+        mTransitions.first()->render(view);
+    Qtr3dWidget::preparePainting();
+}
 
-    f->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-    f->glClearColor(mCurrentColor.redF() ,  mCurrentColor.greenF() ,  mCurrentColor.blueF() ,  1.0f ) ;
-
-    // setup perspective
-    QMatrix4x4 perspectiveMatrix;
-    perspectiveMatrix.perspective(30,(float)width()/(float)height(),1,-1);
-
-    // setup modelView (Rotation + Position)
-    QMatrix4x4 rot;
-    // rot.rotate(mAngle*50,QVector3D(1,0,0));
-    // rot.rotate(mAngle*50/2.0,QVector3D(0,0,1));
-
-    QMatrix4x4 pos;
-    pos.translate(0,0,mCurrentZ);
-
-    QMatrix4x4 modelview = pos; // * rot;
-
-    mShaderCurrent->bind(perspectiveMatrix);
-
-    mLogoAnimation.render(mShaderCurrent,modelview);
-    if (mTransitions.isEmpty())
-        return;
-    mTransitions.first()->render(mShaderCurrent, modelview);
+//-------------------------------------------------------------------------------------------------
+void GoPrOpenglViewer::drawPreviewBackground(const QColor &color)
+{
+    // The preview has no slide. Give transparent logos an opaque textured
+    // pass first, as a blend-only scene loses its program after the first frame.
+    if (!mBackdrop)
+        mBackdrop = createMesh();
+    if (mBackdropColor != color) {
+        QImage pixel(1, 1, QImage::Format_RGB32);
+        pixel.fill(color);
+        mBackdrop->setTexture(pixel);
+        mBackdropColor = color;
+    }
+    if (!mBackdropState) {
+        mBackdrop->startMesh(Qtr3d::Triangle, Qtr3d::CounterClockWise);
+        mBackdrop->addQuad({1, 1, 0}, {-1, 1, 0}, {-1, -1, 0}, {1, -1, 0});
+        mBackdrop->endMesh();
+        mBackdrop->setRenderOption(Qtr3d::BackgroundOption);
+        mBackdropState = createState(mBackdrop, Qtr3d::NoLighting);
+    }
+    // At unit distance, the inverse projection scales span the viewport.
+    // BackgroundOption keeps the quad behind every logo, regardless of depth.
+    const auto projection = camera()->projection();
+    QMatrix4x4 view;
+    view.translate(0, 0, -1);
+    view.scale(1 / projection(0, 0), 1 / projection(1, 1), 1);
+    mBackdropState->setModelView(view);
 }
 
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::wheelEvent(QWheelEvent *e)
 {
-    mPosZ[0] += e->delta()/120.0;
+    // Qt reports wheel angles in eighths of a degree, normally 15 degrees per step.
+    constexpr float unitsPerStep = 15 * 8;
+    mPosZ[0] += e->angleDelta().y() / unitsPerStep;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -86,11 +112,27 @@ void GoPrOpenglViewer::keyPressEvent(QKeyEvent *e)
     /*
       PowerPoint ( + Logitech Presenter)
          F5:       Run
-         Esc:      Stop
+         Esc:      Leave full screen
          Period:   black out
          PageDown: next
          PageUp  : previous
     */
+    switch (e->key()) {
+    case Qt::Key_Period: setPaused(!mPosIndex); break;
+    case Qt::Key_F5:     setTransition(Cube); break;
+    case Qt::Key_F6:     setTransition(Rotate); break;
+    case Qt::Key_F7:     setTransition(Slide); break;
+    case Qt::Key_F11:    setWindowState(windowState() ^ Qt::WindowFullScreen); break;
+    case Qt::Key_Escape:
+        if (isFullScreen())
+            setWindowState(windowState() & ~Qt::WindowFullScreen);
+        break;
+    case Qt::Key_S:      setShader(!mPhong); break;
+    }
+
+    // Keep projector controls available during a break, but freeze the return position.
+    if (mPosIndex)
+        return;
     switch (e->key()) {
     case Qt::Key_PageDown:
     case Qt::Key_Right:  emit requestNextSlide();     break;
@@ -98,12 +140,6 @@ void GoPrOpenglViewer::keyPressEvent(QKeyEvent *e)
     case Qt::Key_Left:   emit requestPreviousSlide(); break;
     case Qt::Key_Up:     emit requestNextPresentation();     break;
     case Qt::Key_Down:   emit requestPreviousPresentation(); break;
-    case Qt::Key_Period: mPosIndex = mPosIndex == 0 ? 1  : 0; update(); break;
-    case Qt::Key_F5:     mTransitionType = Cube;   createTransition();   break;
-    case Qt::Key_F6:     mTransitionType = Rotate; createTransition();   break;
-    case Qt::Key_F7:     mTransitionType = Slide;  createTransition();   break;
-    case Qt::Key_F11:    setWindowState(windowState() ^ Qt::WindowFullScreen); break;
-    case Qt::Key_S:      mShaderCurrent = mShaderCurrent == mShaderFlat ? mShaderPhong : mShaderFlat; update(); break;
     }
 }
 
@@ -141,28 +177,56 @@ void GoPrOpenglViewer::showLiveImage(const QString &fname)
 void GoPrOpenglViewer::toColor(QColor background)
 {
     mTargetColor = background;
+    if (mTransitions.isEmpty())
+        mCurrentColor = background;
+    emit slideColorChanged(background);
+    update();
 }
 
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::setShader(int index)
 {
-    if (index == 0)
-        mShaderCurrent = mShaderFlat;
-    else
-        mShaderCurrent = mShaderPhong;
+    mPhong = index != 0;
+    setDefaultLighting(mPhong ? Qtr3d::PhongLighting : Qtr3d::NoLighting);
+    update();
 }
 
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::setTransition(int transitionType)
 {
-    mTransitionType = (Transition)transitionType;
+    if (transitionType != Cube && transitionType != Rotate && transitionType != Slide)
+        return;
+
+    if (mTransitionType != transitionType) {
+        mTransitionType = static_cast<Transition>(transitionType);
+        emit transitionChanged(transitionType);
+    }
+    // Repeating a shortcut previews the current effect on the same slide.
+    createTransition();
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrOpenglViewer::loadLogoByJson(const QString &jsonFile)
+void GoPrOpenglViewer::setPaused(bool paused)
 {
+    if (mPosIndex == int(paused))
+        return;
+    mPosIndex = int(paused);
+    // The controller preview has no slide to move past the camera.
+    if (mTransitions.isEmpty())
+        mCurrentZ = mPosZ[mPosIndex];
+    emit pausedChanged(paused);
+    update();
+}
+
+//-------------------------------------------------------------------------------------------------
+void GoPrOpenglViewer::setBreakScreen(const QJsonArray &logos, const QColor &background)
+{
+    mBreakColor = background;
+    // Replacing the source must also release the previous meshes and streams.
     makeCurrent();
-    mLogoAnimation.fromJsonFile(jsonFile);
+    mLogoAnimation.clear();
+    mLogoAnimation.fromVariant(QJsonObject{{"logos", logos}}.toVariantMap());
+    update();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -177,7 +241,7 @@ void GoPrOpenglViewer::animate()
     if (mLogoAnimation.animate())
         update();
 
-    if (mCurrentColor != mTargetColor) {
+    if (!mTransitions.isEmpty() && mCurrentColor != mTargetColor) {
         mCurrentColor.setRedF(mCurrentColor.redF() + (mTargetColor.redF()-mCurrentColor.redF())*mTransitions.first()->animationState());
         mCurrentColor.setGreenF(mCurrentColor.greenF() + (mTargetColor.greenF()-mCurrentColor.greenF())*mTransitions.first()->animationState());
         mCurrentColor.setBlueF(mCurrentColor.blueF() + (mTargetColor.blueF()-mCurrentColor.blueF())*mTransitions.first()->animationState());
@@ -195,8 +259,11 @@ void GoPrOpenglViewer::animate()
 
     if (mTransitions.first()->animate())
         update();
-    else {
-        cleanupTransitions();
+    // A continuous stream can change on every tick, even after the transition ends.
+    cleanupTransitions();
+    if (mTransitioning && mTransitions.last()->animationState() >= 1.0f) {
+        mTransitioning = false;
+        emit transitioningChanged(false);
     }
 }
 
@@ -206,7 +273,7 @@ void GoPrOpenglViewer::createTransition(const QImage &image, GoPrTransition::Dir
     makeCurrent();
 
     GoPrGeometryBuffer *currentBuffer = mTransitions.isEmpty() ? NULL : mTransitions.last()->currentBuffer();
-    GoPrGeometryBuffer *nextBuffer    = new GoPrGeometryBuffer();
+    GoPrGeometryBuffer *nextBuffer    = new GoPrGeometryBuffer(*this);
     nextBuffer->init(image);
 
     createTransition(currentBuffer,nextBuffer, d);
@@ -221,7 +288,7 @@ void GoPrOpenglViewer::createTransition(GoPrImageStream *stream, GoPrTransition:
     makeCurrent();
 
     GoPrGeometryBuffer *currentBuffer = mTransitions.isEmpty() ? NULL : mTransitions.last()->currentBuffer();
-    GoPrGeometryBuffer *nextBuffer    = new GoPrGeometryBuffer();
+    GoPrGeometryBuffer *nextBuffer    = new GoPrGeometryBuffer(*this);
     nextBuffer->init(stream);
 
     createTransition(currentBuffer,nextBuffer, d);
@@ -241,7 +308,12 @@ void GoPrOpenglViewer::createTransition(GoPrGeometryBuffer *fromBuffer, GoPrGeom
     }
 
     Q_ASSERT(t);
+    t->setDuration(mDurationMs);
     mTransitions << t;
+    if (!mTransitioning) {
+        mTransitioning = true;
+        emit transitioningChanged(true);
+    }
     cleanupTransitions();
 }
 
@@ -259,6 +331,7 @@ void GoPrOpenglViewer::cleanupTransitions()
     while (mTransitions.count() >= 2 && (mTransitions.first()->animationState() >= 1.0f)) {
         makeCurrent();
         delete mTransitions.takeFirst()->destroy();
+        update();
     }
 }
 

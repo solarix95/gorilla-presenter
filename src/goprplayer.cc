@@ -1,12 +1,12 @@
 #include "goprabstractrenderer.h"
 #include "goprpresentation.h"
 #include "goprplayer.h"
-#include "streams/gopropencvstream.h"
+#include "streams/goprimagestream.h"
 #include "goprfilesource.h"
 
 //-------------------------------------------------------------------------------------------------
 GoPrPlayer::GoPrPlayer()
-    : mCurrentPresentation(-1),mfromSlide(-1), mRenderer(NULL)
+    : mCurrentPresentation(-1), mRenderer(NULL)
 {
 }
 
@@ -24,6 +24,11 @@ void GoPrPlayer::addPresentation(GoPrPresentation *prs)
     mPresentationStack << prs;
     connect(prs, SIGNAL(currentChanged(GoPrPresentation*,int,int)), this, SLOT(currentSlideChanged(GoPrPresentation*,int,int)));
     connect(prs, SIGNAL(currentChanged(GoPrPresentation*,int,int)), this, SIGNAL(currentSlideChanged()));
+    connect(prs, &GoPrPresentation::changed, this, [this, prs]() {
+        if (prs == presentation() && !mCamera)
+            renderCurrentSlide(0);
+        emit currentSlideChanged();
+    });
     emit presentationInserted();
 
     if (mPresentationStack.count() == 1) {
@@ -35,7 +40,7 @@ void GoPrPlayer::addPresentation(GoPrPresentation *prs)
 //-------------------------------------------------------------------------------------------------
 bool GoPrPlayer::setCurrent(int index)
 {
-    if (index < 0 || index >= mPresentationStack.count())
+    if (mCamera || index < 0 || index >= mPresentationStack.count())
         return false;
     if (mCurrentPresentation == index)
         return false;
@@ -81,23 +86,65 @@ void GoPrPlayer::init()
 }
 
 //-------------------------------------------------------------------------------------------------
+void GoPrPlayer::showCamera(int index)
+{
+    stopCamera();
+    auto *stream = GoPrImageStream::create(QString(":%1").arg(index));
+    if (!stream) {
+        showPresentation();
+        emit cameraFailed(tr("Camera support requires OpenCV."));
+        return;
+    }
+
+    // Keep the current slide on screen while the selected device opens.
+    mCamera = stream;
+    stream->setParent(this);
+    connect(stream, &GoPrImageStream::ready, this, [this, stream]() {
+        // The geometry buffer takes ownership once a real frame is available.
+        stream->setParent(nullptr);
+        mCameraVisible = true;
+        emit slideTo(stream);
+        emit cameraReady();
+    });
+    connect(stream, &GoPrImageStream::failed, this, [this](const QString &message) {
+        showPresentation();
+        emit cameraFailed(message);
+    });
+}
+
+//-------------------------------------------------------------------------------------------------
+void GoPrPlayer::stopCamera()
+{
+    if (!mCamera)
+        return;
+    disconnect(mCamera, nullptr, this, nullptr);
+    // Freeze the last texture for the outgoing transition, but release the device now.
+    mCamera->stop();
+    if (mCamera->parent() == this)
+        mCamera->deleteLater();
+    mCamera.clear();
+}
+
+//-------------------------------------------------------------------------------------------------
+void GoPrPlayer::showPresentation()
+{
+    stopCamera();
+    if (mCameraVisible) {
+        mCameraVisible = false;
+        applyCurrentSlide(0);
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
 void GoPrPlayer::nextPresentation()
 {
-    if (mCurrentPresentation >= (mPresentationStack.count()-1))
-        return;
-    mCurrentPresentation++;
-    emit currentPresentationChanged();
-    applyCurrentSlide(0);
+    setCurrent(mCurrentPresentation + 1);
 }
 
 //-------------------------------------------------------------------------------------------------
 void GoPrPlayer::prevPresentation()
 {
-    if (mCurrentPresentation <= 0)
-        return;
-    mCurrentPresentation--;
-    emit currentPresentationChanged();
-    applyCurrentSlide(0);
+    setCurrent(mCurrentPresentation - 1);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -115,7 +162,7 @@ void GoPrPlayer::prevSlide()
 //-------------------------------------------------------------------------------------------------
 void GoPrPlayer::currentSlideChanged(GoPrPresentation *p, int fromIndex, int toIndex)
 {
-    if (p != presentation())
+    if (mCamera || p != presentation())
         return;
     renderCurrentSlide(toIndex > fromIndex ? 1 : -1);
 }
@@ -123,18 +170,31 @@ void GoPrPlayer::currentSlideChanged(GoPrPresentation *p, int fromIndex, int toI
 //-------------------------------------------------------------------------------------------------
 void GoPrPlayer::renderCurrentSlide(int direction)
 {
-    QString stream = currentStream();
-
-    if (direction >= 0) {
-        if (!stream.isEmpty())
-            emit slideTo(new GoPrOpenCvStream(stream));
+    emit playbackMessage({});
+    const QString source = currentStream();
+    auto *stream = source.isEmpty() ? nullptr : GoPrImageStream::create(source);
+    mSlideStream = stream;
+    if (stream) {
+        connect(stream, &GoPrImageStream::failed, this, [this, stream](const QString &error) {
+            // A previous stream may still be visible during the outgoing transition.
+            if (mSlideStream != stream || mCamera)
+                return;
+            emit slideTo(mRenderer->render(*presentation(), presentation()->currentSlide()));
+            emit playbackMessage(tr("%1, slide %2: %3").arg(presentation()->title())
+                                 .arg(presentation()->currentSlide() + 1).arg(error));
+        });
+        if (direction >= 0)
+            emit slideTo(stream);
         else
-            emit slideTo(mRenderer->render(*presentation(),presentation()->currentSlide()));
+            emit slideFrom(stream);
     } else {
-        if (!stream.isEmpty())
-            emit slideFrom(new GoPrOpenCvStream(stream));
+        if (!source.isEmpty())
+            emit playbackMessage(tr("Stream playback requires OpenCV."));
+        const QImage image = mRenderer->render(*presentation(), presentation()->currentSlide());
+        if (direction >= 0)
+            emit slideTo(image);
         else
-            emit slideFrom(mRenderer->render(*presentation(),presentation()->currentSlide()));
+            emit slideFrom(image);
     }
     QColor defaultColor = presentation()->attribute("clearcolor", QColor(Qt::white));
     QColor slideColor   = presentation()->slideColor(presentation()->currentSlide(), "clearcolor", defaultColor);
@@ -144,10 +204,12 @@ void GoPrPlayer::renderCurrentSlide(int direction)
 //-------------------------------------------------------------------------------------------------
 void GoPrPlayer::applyCurrentSlide(int direction)
 {
-    if (!mRenderer || !presentation())
+    if (mCamera || !mRenderer || !presentation())
         return;
 
-    if (direction == 0)
+    if (direction == 0 && presentation()->currentSlide() < 0)
+        presentation()->setCurrentSlide(0);
+    else if (direction == 0)
         renderCurrentSlide(0);
     else
         direction > 0 ? presentation()->nextSlide() : presentation()->prevSlide();

@@ -2,10 +2,10 @@
 #define GOPRTRANSITION_H
 
 #include <QList>
+#include <QElapsedTimer>
 #include <QMatrix4x4>
 
 class GoPrGeometryBuffer;
-class GoPrShader;
 
 class GoPrTransition
 {
@@ -18,12 +18,15 @@ public:
     GoPrTransition(GoPrGeometryBuffer *from, GoPrGeometryBuffer *to, Direction d);
     virtual ~GoPrTransition();
 
-    virtual void render(GoPrShader *shader, const QMatrix4x4 &modelView) = 0;
+    virtual void render(const QMatrix4x4 &modelView) = 0;
     virtual bool animate();
     virtual GoPrTransition *destroy();
 
     GoPrGeometryBuffer *currentBuffer();
-    inline float        animationState() const { return mAnimationState/10000.0f; }
+    // Approximate the original 30 ticks at 10 ms each.
+    static constexpr int DefaultDurationMs = 300;
+    void setDuration(int ms) { mDurationMs = ms; }
+    float animationState() const { return mAnimationState; }
 
 protected:
     virtual void process(float state);
@@ -38,8 +41,9 @@ private:
     GoPrGeometryBuffer *mFrom;
     GoPrGeometryBuffer *mTo;
     Direction           mDirection;
-    int                 mAnimationState; // 0 .. 1 -> 0 .. 100% animation
-    int                 mGradient;
+    float               mAnimationState = 0;
+    int                 mDurationMs = DefaultDurationMs;
+    QElapsedTimer       mClock;
 
 };
 

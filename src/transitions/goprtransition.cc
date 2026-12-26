@@ -4,7 +4,7 @@
 
 //-------------------------------------------------------------------------------------------------
 GoPrTransition::GoPrTransition(GoPrGeometryBuffer *from, GoPrGeometryBuffer *to, GoPrTransition::Direction d)
- : mFrom(from), mTo(to), mDirection(d), mAnimationState(0), mGradient(0)
+ : mFrom(from), mTo(to), mDirection(d)
 {
 }
 
@@ -19,13 +19,19 @@ bool GoPrTransition::animate()
     bool fromChanged = fromBuffer() ? fromBuffer()->animate() : false;
     bool toChanged   = toBuffer()   ? toBuffer()->animate() : false;
 
-    if (mAnimationState >= 10000) {
-        destroy(); // stop stream
-        return fromChanged || toChanged;
+    if (mAnimationState >= 1.0f) {
+        // Retained geometry needs one repaint after the outgoing instance disappears.
+        const bool hadOutgoingSlide = mFrom != nullptr;
+        destroy();
+        return hadOutgoingSlide || fromChanged || toChanged;
     }
 
-    mGradient += mAnimationState < 5000 ? 40 : -40;
-    mAnimationState += mGradient;
+    // Queued transitions start when they reach the front, irrespective of frame rate.
+    if (!mClock.isValid())
+        mClock.start();
+    const float t = mDurationMs > 0 ? qMin(1.0f, float(mClock.elapsed()) / mDurationMs) : 1.0f;
+    // Smoothstep eases both ends without overshooting the final rotation.
+    mAnimationState = t * t * (3 - 2 * t);
 
     process(animationState());
     return true;
@@ -34,19 +40,11 @@ bool GoPrTransition::animate()
 //-------------------------------------------------------------------------------------------------
 GoPrTransition *GoPrTransition::destroy()
 {
-    if (mFrom && (mFrom != mTo)) {
-        mFrom->destroy();
+    if (mFrom == mTo)
+        mTo->endPreview();
+    else
         delete mFrom;
-        mFrom = NULL;
-    }
-
-    /*
-    if (mTo) {
-        mTo->destroy();
-        delete mTo;
-    }
-    */
-
+    mFrom = nullptr;
     return this;
 }
 
@@ -57,6 +55,6 @@ GoPrGeometryBuffer *GoPrTransition::currentBuffer()
 }
 
 //-------------------------------------------------------------------------------------------------
-void GoPrTransition::process(float state)
+void GoPrTransition::process(float /*state*/)
 {
 }

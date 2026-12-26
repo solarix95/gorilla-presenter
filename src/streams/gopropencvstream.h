@@ -13,10 +13,11 @@ public:
     GoPrOpenCvStream(const QString &source);
     ~GoPrOpenCvStream();
 
-    virtual void stop();
+    void stop() override;
 
 private:
     GoPrOpenCvSource *mSource;
+    bool mStarted = false;
 };
 
 #endif // GOPROPENCVSTREAM_H

@@ -27,8 +27,8 @@ QVariant GoPrStackModel::headerData(int section, Qt::Orientation orientation, in
     switch (section) {
     case 0 : return "Current";
     case 1: return "Title";
-    case 2: return "Slide#";
-    case 3: return "Count";
+    case 2: return tr("Slide / total");
+    case 3: return tr("Actions");
     }
 
     return "";
@@ -75,14 +75,17 @@ QVariant GoPrStackModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole: {
         switch (c) {
         case 1 : return mPlayer->presentation(r)->title();
-        case 2: return mPlayer->presentation(r)->currentSlide() + 1;
-        case 3: return mPlayer->presentation(r)->slideCount();
+        case 2: {
+            const auto *deck = mPlayer->presentation(r);
+            // A deck that has not played yet starts on slide one.
+            return tr("%1 / %2").arg(qMax(1, deck->currentSlide() + 1)).arg(deck->slideCount());
+        }
         }
     } break;
     case Qt::EditRole: {
         switch (c) {
         case 0 : return r == mPlayer->current() ? Qt::Checked : Qt::Unchecked;
-        case 2: return mPlayer->presentation(r)->currentSlide() + 1;
+        case 2: return qMax(1, mPlayer->presentation(r)->currentSlide() + 1);
         }
     } break;
     case Qt::CheckStateRole: {

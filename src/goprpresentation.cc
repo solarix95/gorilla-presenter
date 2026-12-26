@@ -29,23 +29,53 @@ void GoPrPresentation::init()
 //-------------------------------------------------------------------------------------------------
 bool GoPrPresentation::fromJson(const QByteArray &buffer)
 {
-    QJsonDocument d = QJsonDocument::fromJson(buffer);
+    QJsonParseError error;
+    const auto d = QJsonDocument::fromJson(buffer, &error);
+    if (error.error != QJsonParseError::NoError) {
+        mLastError = tr("JSON error at byte %1: %2").arg(error.offset).arg(error.errorString());
+        return false;
+    }
     return fromVariant(d.toVariant());
 }
 
 //-------------------------------------------------------------------------------------------------
 bool GoPrPresentation::fromVariant(const QVariant &variant)
 {
-    if (variant.type() != QVariant::Map)
+    const auto map = variant.toMap();
+    if (map.value("settings").userType() != QMetaType::QVariantMap ||
+        map.value("slides").userType() != QMetaType::QVariantList || map.value("slides").toList().isEmpty()) {
+        mLastError = tr("Expected a settings object and a non-empty slides array.");
         return false;
-    QVariantMap map = variant.toMap();
-    if (!map.contains("settings"))
-        return false;
-    if (!map.contains("slides"))
-        return false;
-
+    }
+    const auto slides = map.value("slides").toList();
+    QVariantList steps;
+    for (int i = 0; i < slides.size(); ++i) {
+        if (slides.at(i).userType() != QMetaType::QVariantMap) {
+            mLastError = tr("Slide %1 must be an object.").arg(i + 1);
+            return false;
+        }
+        auto slide = slides.at(i).toMap();
+        const auto reveal = slide.value("reveal", QVariantList());
+        if (reveal.userType() != QMetaType::QVariantList) {
+            mLastError = tr("Slide %1 needs an array of HTML fragments for reveal.").arg(i + 1);
+            return false;
+        }
+        // Share the fragment list across steps so long reveals do not duplicate HTML.
+        const auto fragments = reveal.toList();
+        for (int step = 0; step <= fragments.size(); ++step) {
+            if (step && fragments.at(step - 1).userType() != QMetaType::QString) {
+                mLastError = tr("Slide %1 contains a non-text reveal fragment.").arg(i + 1);
+                return false;
+            }
+            slide.insert("_visibleFragments", step);
+            steps.append(slide);
+        }
+    }
+    mLastError.clear();
     mAttributs = map.value("settings").toMap();
-    mSlides    = map.value("slides").toList();
+    mSlides    = steps;
+    // Keep the rehearsal position when a saved deck loses its final slides.
+    mCurrentSlide = qMin(mCurrentSlide, slideCount() - 1);
     mResources.clear();
 
     QVariantList resources = map.value("resources").toList();
@@ -176,8 +206,9 @@ QString GoPrPresentation::resourceContent(const QString &name, bool binaryData) 
     if (mResources.contains(name))
         return mResources.value(name,QString());
 
-    if (mSource)
-        return mSource->content(name, binaryData);
-    return "";
+    const QString data = mSource ? mSource->content(name, binaryData) : QString();
+    if (data.isEmpty())
+        emit resourceUnavailable(name);
+    return data;
 }
 
