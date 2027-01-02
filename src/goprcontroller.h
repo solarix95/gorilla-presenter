@@ -46,6 +46,11 @@ private:
     bool loadPresentation(const QString &path);
     void refreshNavigation();
     void refreshScreens();
+    void restoreWindowGeometries();
+    void saveWindowGeometries() const;
+    QStringList storedPresentationPaths() const;
+    void savePresentationListEntry(const QString &path) const;
+    void savePresentationSelection() const;
 
     Ui::GoPrEditor *ui;
 

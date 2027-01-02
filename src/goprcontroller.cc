@@ -8,11 +8,13 @@
 #include "goprfilesource.h"
 #include "goprplayer.h"
 #include "goprstackmodel.h"
+#include "gopraiprovidersettings.h"
 #include "utils/about.h"
 #include "ui_gopreditor.h"
 #include <QFileDialog>
 #include <QDialog>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QSaveFile>
 #include <QVBoxLayout>
 #include <QFile>
@@ -21,6 +23,8 @@
 #include <QWindow>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QSettings>
+#include <QFileInfo>
 
 //-------------------------------------------------------------------------------------------------
 GoPrController::GoPrController(QWidget *parent) :
@@ -31,6 +35,23 @@ GoPrController::GoPrController(QWidget *parent) :
 
 {
     ui->setupUi(this);
+    setObjectName("controllerWindow");
+    auto *helpShortcut = new QShortcut(Qt::Key_F1, this);
+    helpShortcut->setObjectName("keyboardHelpShortcut");
+    connect(helpShortcut, &QShortcut::activated, this, [this]() {
+        QMessageBox::information(this, tr("Keyboard shortcuts"),
+            tr("Controller and projector shortcuts:\n\n"
+               "Left / Right or PageUp / PageDown — previous / next slide\n"
+               "Up / Down — previous / next presentation\n"
+               ". — pause or resume the projector\n"
+               "F5 / F6 / F7 — cube / rotate / slide transition\n"
+               "F11 — toggle projector full screen\n"
+               "Esc — leave projector full screen\n"
+               "L — toggle the laser pointer\n"
+               "A — draw freehand annotations, E — erase annotations\n"
+               "C — switch camera / presentation in presenter view\n"
+               "F1 — show this help"));
+    });
     ui->playbackStatus->hide();
     connect(&mPlayer, &GoPrPlayer::playbackMessage, this, [this](const QString &text) {
         ui->playbackStatus->setText(text);
@@ -56,7 +77,7 @@ GoPrController::GoPrController(QWidget *parent) :
             ? QString::fromUtf8(name.readLine()).trimmed() : QString();
         ui->spinBox->setSuffix(label.isEmpty() ? QString() : QStringLiteral(" · ") + label);
     };
-    connect(ui->spinBox, &QSpinBox::valueChanged, this, updateDeviceName);
+    connect(ui->spinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, updateDeviceName);
     updateDeviceName(ui->spinBox->value());
 #endif
     ui->spinBox->setKeyboardTracking(false);
@@ -68,7 +89,7 @@ GoPrController::GoPrController(QWidget *parent) :
             mPlayer.showCamera(ui->spinBox->value());
         }
     };
-    connect(ui->spinBox, &QSpinBox::valueChanged, this, selectCamera);
+    connect(ui->spinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, selectCamera);
     connect(ui->btnShowCamera, &QRadioButton::toggled, this,
             [this, cameraStatus, selectCamera](bool active) {
         if (active) {
@@ -94,7 +115,10 @@ GoPrController::GoPrController(QWidget *parent) :
     GoPrIcons::apply(ui->btnNext, GoPrIcons::Next, tr("Next"));
     connect(ui->btnPrevious, &QPushButton::clicked, &mPlayer, &GoPrPlayer::prevSlide);
     connect(ui->btnNext, &QPushButton::clicked, &mPlayer, &GoPrPlayer::nextSlide);
-    connect(&mPlayer, &GoPrPlayer::currentPresentationChanged, this, &GoPrController::refreshNavigation);
+    connect(&mPlayer, &GoPrPlayer::currentPresentationChanged, this, [this]() {
+        savePresentationSelection();
+        refreshNavigation();
+    });
     connect(&mPlayer, QOverload<>::of(&GoPrPlayer::currentSlideChanged), this, &GoPrController::refreshNavigation);
     connect(ui->btnShowCamera, &QRadioButton::toggled, this, &GoPrController::refreshNavigation);
     connect(ui->btnShowProjector, SIGNAL(clicked(bool)), this, SLOT(showProjector()));
@@ -112,9 +136,16 @@ GoPrController::GoPrController(QWidget *parent) :
         if (loadPresentation(path))
             ui->stackView->scrollToBottom();
     });
+    connect(mDeckTools, &GoPrDeckTools::addPresentation, this, [this](const QString &path) {
+        if (loadPresentation(path)) {
+            ui->stackView->scrollToBottom();
+            mPlayer.setCurrent(mPlayer.count() - 1);
+        }
+    });
     mSourceSwitch = new QPushButton;
     mSourceSwitch->setObjectName("presenterSourceSwitch");
     mPresenter = new GoPrPresenterView(mPlayer, *mRenderer, mSourceSwitch, this);
+    mPresenter->setObjectName("presenterWindow");
     // Use the controller's source selection so both windows share one capture session.
     connect(mSourceSwitch, &QPushButton::clicked, this, [this]() {
         auto *target = ui->btnShowCamera->isChecked() ? ui->btnShowPresentation : ui->btnShowCamera;
@@ -124,7 +155,8 @@ GoPrController::GoPrController(QWidget *parent) :
     auto *openPresenter = new QPushButton(tr("Presenter view"));
     openPresenter->setToolTip(tr("Show private slide previews, notes and timer on your screen"));
     ui->horizontalLayout->insertWidget(3, openPresenter);
-    connect(openPresenter, &QPushButton::clicked, mPresenter, [presenter = mPresenter]() {
+    auto *presenter = mPresenter;
+    connect(openPresenter, &QPushButton::clicked, mPresenter, [presenter]() {
         presenter->show();
         presenter->raise();
         presenter->activateWindow();
@@ -133,13 +165,36 @@ GoPrController::GoPrController(QWidget *parent) :
     mPlayer.setRenderer(mRenderer);
 
     mOpenGlViewer = new GoPrOpenglViewer();
+    mOpenGlViewer->setObjectName("projectorWindow");
     auto *settings = new QDialog(this);
     settings->setWindowTitle(tr("Settings"));
     settings->setObjectName("settingsDialog");
     auto *pages = new QVBoxLayout(settings);
+    auto *languageRow = new QHBoxLayout;
+    languageRow->addWidget(new QLabel(tr("Language:"), settings));
+    auto *language = new QComboBox(settings);
+    language->setObjectName(QStringLiteral("languageSelector"));
+    language->addItem(tr("System language"), QStringLiteral("system"));
+    language->addItem(tr("English"), QStringLiteral("en"));
+    language->addItem(tr("German"), QStringLiteral("de"));
+    QSettings languageSettings;
+    const int languageIndex = language->findData(languageSettings.value(
+        QStringLiteral("ui/language"), QStringLiteral("system")));
+    language->setCurrentIndex(languageIndex >= 0 ? languageIndex : 0);
+    languageRow->addWidget(language, 1);
+    pages->addLayout(languageRow);
     pages->addWidget(ui->settingsTabs);
     auto *breakFrame = new GoPrBreakFrame(*mOpenGlViewer, mPlayer, ui->settingsTabs);
+    mDeckTools->setBreakFrame(breakFrame);
     ui->settingsTabs->addTab(breakFrame, tr("Break screen"));
+    ui->settingsTabs->addTab(new GoPrAiProviderSettingsPage(ui->settingsTabs), tr("AI providers"));
+    connect(language, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, language](int index) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("ui/language"), language->itemData(index));
+        QMessageBox::information(this, tr("Language"),
+            tr("The language change will take effect after restarting Gorilla Presenter."));
+    });
     connect(ui->btnSettings, &QPushButton::clicked, settings, [settings]() {
         settings->show();
         settings->raise();
@@ -167,7 +222,8 @@ GoPrController::GoPrController(QWidget *parent) :
     duration->setValue(GoPrTransition::DefaultDurationMs);
     duration->setToolTip(tr("Transition duration in milliseconds (0 for a cut)"));
     ui->presentationForm->setWidget(1, QFormLayout::FieldRole, duration);
-    connect(duration, &QSpinBox::valueChanged, mOpenGlViewer, &GoPrOpenglViewer::setTransitionDuration);
+    connect(duration, QOverload<int>::of(&QSpinBox::valueChanged),
+            mOpenGlViewer, &GoPrOpenglViewer::setTransitionDuration);
 
     mAdvance.setSingleShot(true);
     mAdvance.setTimerType(Qt::PreciseTimer);
@@ -192,7 +248,8 @@ GoPrController::GoPrController(QWidget *parent) :
     addTransition(tr("Rotate"), Qt::Key_F6, GoPrOpenglViewer::Rotate);
     addTransition(tr("Slide"), Qt::Key_F7, GoPrOpenglViewer::Slide);
 
-    connect(combo, &QComboBox::currentIndexChanged, this, [this, combo](int index) {
+    connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this, combo](int index) {
         if (index >= 0)
             mOpenGlViewer->setTransition(combo->itemData(index).toInt());
     });
@@ -220,7 +277,8 @@ GoPrController::GoPrController(QWidget *parent) :
     connect(qApp, &QGuiApplication::screenAdded, this, &GoPrController::refreshScreens);
     connect(qApp, &QGuiApplication::screenRemoved, this, &GoPrController::refreshScreens);
     connect(mOpenGlViewer->windowHandle(), &QWindow::screenChanged, this, &GoPrController::refreshScreens);
-    connect(ui->outputScreen, &QComboBox::activated, this, [this](int index) {
+    connect(ui->outputScreen, QOverload<int>::of(&QComboBox::activated),
+            this, [this](int index) {
         auto *screen = QGuiApplication::screens().value(index);
         if (!screen || screen == mOpenGlViewer->screen())
             return;
@@ -233,6 +291,7 @@ GoPrController::GoPrController(QWidget *parent) :
         showProjector();
     });
     refreshScreens();
+    restoreWindowGeometries();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -259,10 +318,28 @@ void GoPrController::init()
         if (!arg.startsWith("--logo=") && arg.endsWith(".json", Qt::CaseInsensitive))
             paths.append(arg);
     }
+    const bool commandLineDecks = !paths.isEmpty();
+    if (paths.isEmpty())
+        paths = storedPresentationPaths();
     if (paths.isEmpty())
         paths.append(":/demos/hello.json");
     for (const QString &path : paths)
         loadPresentation(path);
+    if (!commandLineDecks) {
+        QSettings settings;
+        const QString savedPath = settings.value(QStringLiteral("presentations/currentPath")).toString();
+        int saved = settings.value(QStringLiteral("presentations/current"), 0).toInt();
+        if (!savedPath.isEmpty()) {
+            for (int i = 0; i < mPlayer.count(); ++i) {
+                if (QFileInfo(mPlayer.presentation(i)->url()).absoluteFilePath() == savedPath) {
+                    saved = i;
+                    break;
+                }
+            }
+        }
+        if (saved >= 0 && saved < mPlayer.count())
+            mPlayer.setCurrent(saved);
+    }
     refreshNavigation();
 }
 
@@ -289,6 +366,7 @@ bool GoPrController::loadPresentation(const QString &path)
         ui->playbackStatus->show();
     });
     mPlayer.addPresentation(deck);
+    savePresentationListEntry(path);
     return true;
 }
 
@@ -343,8 +421,90 @@ void GoPrController::refreshScreens()
 //-------------------------------------------------------------------------------------------------
 void GoPrController::closeEvent(QCloseEvent *event)
 {
+    saveWindowGeometries();
+    savePresentationSelection();
     qApp->quit();
     QWidget::closeEvent(event);
+}
+
+QStringList GoPrController::storedPresentationPaths() const
+{
+    QSettings settings;
+    const QStringList stored = settings.value(QStringLiteral("presentations/list")).toStringList();
+    QStringList valid;
+    for (const QString &path : stored) {
+        const QFileInfo info(path);
+        if (!info.exists() || !info.isFile() || !info.isReadable())
+            continue;
+        const QString absolutePath = info.absoluteFilePath();
+        if (!valid.contains(absolutePath))
+            valid.append(absolutePath);
+    }
+    if (valid != stored) {
+        settings.setValue(QStringLiteral("presentations/list"), valid);
+        settings.sync();
+    }
+    return valid;
+}
+
+void GoPrController::savePresentationListEntry(const QString &path) const
+{
+    if (path.isEmpty() || path.startsWith(QLatin1String(":")))
+        return;
+    const QString storedPath = QFileInfo(path).absoluteFilePath();
+    QSettings settings;
+    QStringList paths = settings.value(QStringLiteral("presentations/list")).toStringList();
+    if (!paths.contains(storedPath)) {
+        paths.append(storedPath);
+        settings.setValue(QStringLiteral("presentations/list"), paths);
+        settings.sync();
+    }
+}
+
+void GoPrController::savePresentationSelection() const
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("presentations/current"), mPlayer.current());
+    const auto *deck = mPlayer.presentation();
+    if (deck && !deck->url().startsWith(QLatin1String(":")))
+        settings.setValue(QStringLiteral("presentations/currentPath"), QFileInfo(deck->url()).absoluteFilePath());
+    settings.sync();
+}
+
+namespace {
+QString screenSignature()
+{
+    QStringList sizes;
+    const auto screens = QGuiApplication::screens();
+    for (const QScreen *screen : screens)
+        sizes.append(QStringLiteral("%1x%2").arg(screen->size().width()).arg(screen->size().height()));
+    sizes.sort();
+    return QString::number(screens.size()) + QLatin1Char(':') + sizes.join(QLatin1Char(','));
+}
+}
+
+void GoPrController::restoreWindowGeometries()
+{
+    QSettings settings;
+    if (settings.value("windows/screenSignature").toString() != screenSignature())
+        return;
+    const auto restore = [&settings](QWidget *window, const QString &key) {
+        const QByteArray geometry = settings.value("windows/" + key).toByteArray();
+        if (!geometry.isEmpty())
+            window->restoreGeometry(geometry);
+    };
+    restore(this, "controllerGeometry");
+    restore(mPresenter, "presenterGeometry");
+    restore(mOpenGlViewer, "projectorGeometry");
+}
+
+void GoPrController::saveWindowGeometries() const
+{
+    QSettings settings;
+    settings.setValue("windows/screenSignature", screenSignature());
+    settings.setValue("windows/controllerGeometry", saveGeometry());
+    settings.setValue("windows/presenterGeometry", mPresenter->saveGeometry());
+    settings.setValue("windows/projectorGeometry", mOpenGlViewer->saveGeometry());
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -376,6 +536,18 @@ void GoPrController::openPresentation()
 //-------------------------------------------------------------------------------------------------
 void GoPrController::newPresentation()
 {
+    const QStringList templates{tr("Starter — plain slides"), tr("Corporate — master layout"),
+                                tr("AI — create from a description")};
+    bool accepted = false;
+    const QString selected = QInputDialog::getItem(this, tr("New presentation"),
+                                                    tr("Choose a template"), templates, 0, false,
+                                                    &accepted);
+    if (!accepted)
+        return;
+    if (selected.startsWith(tr("AI"))) {
+        mDeckTools->aiCreate();
+        return;
+    }
     QFileDialog dialog(this, tr("New presentation"));
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setNameFilter(tr("Presentations (*.json)"));
@@ -384,7 +556,9 @@ void GoPrController::newPresentation()
         return;
 
     const QString path = dialog.selectedFiles().first();
-    QFile starter(":/demos/starter.json");
+    const QString templatePath = selected.startsWith(tr("Corporate"))
+        ? QStringLiteral(":/demos/corporate.json") : QStringLiteral(":/demos/starter.json");
+    QFile starter(templatePath);
     QSaveFile output(path);
     if (!starter.open(QIODevice::ReadOnly)) {
         QMessageBox::warning(this, tr("New presentation"), starter.errorString());

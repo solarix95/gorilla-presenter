@@ -1,9 +1,18 @@
 #include "goprdecktools.h"
 #include "goprfilesource.h"
+#include "gopraiprovider.h"
+#include "gopreditordeck.h"
 #include "goprplayer.h"
 #include "goprstandardrenderer.h"
 #include "streams/goprimagestream.h"
 #include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QPlainTextEdit>
+#include <QPushButton>
 #include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -63,6 +72,7 @@ bool writePdf(QIODevice &output, GoPrPresentation &deck, GoPrStandardRenderer &r
     }
     return painter.end();
 }
+
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -84,15 +94,18 @@ GoPrDeckTools::GoPrDeckTools(GoPrPlayer &player, QTableView &list)
             return;
 
         // The row under the pointer need not be the deck on the projector.
-        const auto *deck = mPlayer.presentation(index.row());
+        auto *deck = mPlayer.presentation(index.row());
         QMenu menu(&list);
         auto *edit = menu.addAction(tr("Edit slide…"));
+        auto *ai = menu.addAction(tr("AI edit…"));
         menu.addSeparator();
         auto *bundle = menu.addAction(tr("Bundle JSON…"));
         auto *pdf = menu.addAction(tr("Export PDF…"));
         const auto *choice = menu.exec(pos);
         if (choice == edit)
             editSlide(*deck);
+        else if (choice == ai)
+            aiEdit(*deck);
         else if (choice == bundle || choice == pdf)
             exportDeck(deck->url(), choice == pdf);
     };
@@ -106,7 +119,7 @@ GoPrDeckTools::GoPrDeckTools(GoPrPlayer &player, QTableView &list)
             const QPersistentModelIndex index = list.model()->index(row, 3);
             auto *button = new QToolButton;
             button->setText("⋮");
-            button->setToolTip(tr("Edit slide, bundle or export"));
+            button->setToolTip(tr("Edit slide, AI edit, bundle or export"));
             button->setAccessibleName(button->toolTip());
             list.setIndexWidget(index, button);
             connect(button, &QToolButton::clicked, button, [button, index, showMenu]() {
@@ -126,6 +139,11 @@ GoPrDeckTools::GoPrDeckTools(GoPrPlayer &player, QTableView &list)
     mDelay.setInterval(350);
     connect(&mWatcher, &QFileSystemWatcher::fileChanged, this, [this]() { mDelay.start(); });
     connect(&mDelay, &QTimer::timeout, this, &GoPrDeckTools::reload);
+}
+
+void GoPrDeckTools::setBreakFrame(GoPrBreakFrame *frame)
+{
+    mBreakFrame = frame;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -167,6 +185,312 @@ void GoPrDeckTools::reload()
         error = deck->lastError();
     mStatus->setText(tr("Reload failed. %1").arg(error));
     mStatus->setVisible(!error.isEmpty());
+}
+
+//-------------------------------------------------------------------------------------------------
+void GoPrDeckTools::aiEdit(GoPrPresentation &deck)
+{
+    const QString path = deck.url();
+    if (path.isEmpty() || path.startsWith(":/")) {
+        QMessageBox::information(this, tr("AI edit"),
+                                 tr("AI editing is available for saved local presentations only."));
+        return;
+    }
+
+    QFile input(path);
+    if (!input.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("AI edit"), input.errorString());
+        return;
+    }
+    const QByteArray original = input.readAll();
+    GoPrEditorDeck sourceDeck;
+    if (!sourceDeck.load(original)) {
+        QMessageBox::warning(this, tr("AI edit"), sourceDeck.errorString());
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("AI edit presentation"));
+    dialog.setMinimumWidth(560);
+    auto *form = new QFormLayout(&dialog);
+    auto *provider = new QComboBox(&dialog);
+    // Provider configuration, including its key source, lives in Settings.
+    // Present it as one unambiguous provider choice instead of exposing the
+    // configuration fields again in AI Edit.
+    for (const GoPrAiKeySource source : {GoPrAiKeySource::LocalSettings,
+                                         GoPrAiKeySource::SystemSettings}) {
+        const auto configs = goPrAiProviderConfigs(source);
+        for (const auto &config : configs) {
+            QString label;
+            if (config.provider.compare(QStringLiteral("openai"), Qt::CaseInsensitive) == 0)
+                label = tr("OpenAI / ChatGPT");
+            else if (config.provider.compare(QStringLiteral("anthropic"), Qt::CaseInsensitive) == 0
+                     || config.provider.compare(QStringLiteral("claude"), Qt::CaseInsensitive) == 0)
+                label = tr("Anthropic / Claude");
+            else
+                label = config.provider;
+            label += source == GoPrAiKeySource::LocalSettings
+                ? tr(" — local settings") : tr(" — system settings");
+            provider->addItem(label, config.id);
+            provider->setItemData(provider->count() - 1, static_cast<int>(source), Qt::UserRole + 1);
+        }
+    }
+    auto *scope = new QComboBox(&dialog);
+    scope->addItem(tr("Whole presentation"), false);
+    scope->addItem(tr("Current slide only"), true);
+    auto *instruction = new QPlainTextEdit(&dialog);
+    instruction->setPlaceholderText(tr("Describe the changes to make to the presentation…"));
+    instruction->setMinimumHeight(130);
+    auto *status = new QLabel(&dialog);
+    status->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    auto *generate = buttons->addButton(tr("Generate preview"), QDialogButtonBox::AcceptRole);
+    form->addRow(tr("Provider"), provider);
+    form->addRow(tr("Edit scope"), scope);
+    form->addRow(tr("Instruction"), instruction);
+    form->addRow(QString(), status);
+    form->addRow(QString(), buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (provider->count() == 0) {
+        status->setText(tr("No AI providers are configured. Add one in Settings first."));
+        generate->setEnabled(false);
+    }
+
+    connect(generate, &QPushButton::clicked, &dialog, [&, generate]() {
+        QString requestText = instruction->toPlainText().trimmed();
+        if (requestText.isEmpty()) {
+            status->setText(tr("Please enter an instruction."));
+            instruction->setFocus();
+            return;
+        }
+        const QString providerId = provider->currentData().toString();
+        if (scope->currentData().toBool()) {
+            const int current = deck.currentSlide();
+            requestText += tr("\nOnly change the current slide (slide %1); preserve every other slide exactly.")
+                .arg(current + 1);
+        }
+        const auto source = static_cast<GoPrAiKeySource>(provider->currentData(Qt::UserRole + 1).toInt());
+        std::unique_ptr<GoPrAiProvider> owned = GoPrAiProviderFactory::create(providerId, source, nullptr);
+        if (!owned) {
+            status->setText(tr("This provider is not configured correctly. Check Settings."));
+            return;
+        }
+        auto *ai = owned.release();
+        ai->setParent(&dialog);
+        generate->setEnabled(false);
+        buttons->button(QDialogButtonBox::Cancel)->setEnabled(false);
+        status->setText(tr("Contacting %1…").arg(ai->displayName()));
+        connect(ai, &GoPrAiProvider::finished, &dialog, [&, ai](const GoPrAiResult &result) {
+            ai->deleteLater();
+            if (!result.ok) {
+                generate->setEnabled(true);
+                buttons->button(QDialogButtonBox::Cancel)->setEnabled(true);
+                status->setText(tr("AI request failed: %1").arg(result.error));
+                return;
+            }
+            const QByteArray generated = QJsonDocument(result.presentation).toJson(QJsonDocument::Indented);
+            QDialog preview(&dialog);
+            preview.setWindowTitle(tr("Review AI changes"));
+            preview.setMinimumSize(900, 620);
+            auto *previewLayout = new QVBoxLayout(&preview);
+            auto *hint = new QLabel(tr("Review the complete presentation before applying it. The source file is rechecked before saving."), &preview);
+            hint->setWordWrap(true);
+            previewLayout->addWidget(hint);
+            auto *columns = new QHBoxLayout;
+            auto *before = new QPlainTextEdit(&preview);
+            auto *after = new QPlainTextEdit(&preview);
+            before->setReadOnly(true);
+            after->setReadOnly(true);
+            before->setPlainText(QString::fromUtf8(QJsonDocument::fromJson(original).toJson(QJsonDocument::Indented)));
+            after->setPlainText(QString::fromUtf8(generated));
+            columns->addWidget(before);
+            columns->addWidget(after);
+            previewLayout->addLayout(columns);
+            auto *previewButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &preview);
+            auto *apply = previewButtons->addButton(tr("Apply changes"), QDialogButtonBox::AcceptRole);
+            previewLayout->addWidget(previewButtons);
+            connect(previewButtons, &QDialogButtonBox::rejected, &preview, &QDialog::reject);
+            connect(apply, &QPushButton::clicked, &preview, [&]() {
+                QFile check(path);
+                if (!check.open(QIODevice::ReadOnly) || check.readAll() != original) {
+                    QMessageBox::warning(&preview, tr("Presentation changed"),
+                                         tr("The presentation changed while AI was working. No changes were applied."));
+                    return;
+                }
+                QSaveFile output(path);
+                if (!output.open(QIODevice::WriteOnly) || output.write(generated) != generated.size()
+                    || !output.commit()) {
+                    QMessageBox::warning(&preview, tr("AI edit"), output.errorString());
+                    return;
+                }
+                if (!deck.fromJson(generated)) {
+                    QMessageBox::warning(&preview, tr("AI edit"), deck.lastError());
+                    return;
+                }
+                preview.accept();
+            });
+            if (preview.exec() == QDialog::Accepted) {
+                mStatus->setText(tr("AI changes applied."));
+                mStatus->show();
+                watchDeck();
+                dialog.accept();
+            } else {
+                generate->setEnabled(true);
+                buttons->button(QDialogButtonBox::Cancel)->setEnabled(true);
+                status->setText(tr("Preview discarded. You can try another instruction."));
+            }
+        });
+        GoPrAiRequest request;
+        request.instruction = requestText;
+        request.presentation = sourceDeck.snapshot();
+        ai->edit(request);
+    });
+    dialog.exec();
+}
+
+//-------------------------------------------------------------------------------------------------
+void GoPrDeckTools::aiCreate()
+{
+    QFile seedFile(QStringLiteral(":/demos/starter.json"));
+    if (!seedFile.open(QIODevice::ReadOnly)) {
+        QMessageBox::warning(this, tr("AI presentation"), seedFile.errorString());
+        return;
+    }
+    GoPrEditorDeck seed;
+    if (!seed.load(seedFile.readAll())) {
+        QMessageBox::warning(this, tr("AI presentation"), seed.errorString());
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Create presentation with AI"));
+    dialog.setMinimumWidth(560);
+    auto *form = new QFormLayout(&dialog);
+    auto *provider = new QComboBox(&dialog);
+    for (const GoPrAiKeySource source : {GoPrAiKeySource::LocalSettings,
+                                         GoPrAiKeySource::SystemSettings}) {
+        for (const auto &config : goPrAiProviderConfigs(source)) {
+            QString label;
+            if (config.provider.compare(QStringLiteral("openai"), Qt::CaseInsensitive) == 0)
+                label = tr("OpenAI / ChatGPT");
+            else if (config.provider.compare(QStringLiteral("anthropic"), Qt::CaseInsensitive) == 0
+                     || config.provider.compare(QStringLiteral("claude"), Qt::CaseInsensitive) == 0)
+                label = tr("Anthropic / Claude");
+            else
+                label = config.provider;
+            label += source == GoPrAiKeySource::LocalSettings
+                ? tr(" — local settings") : tr(" — system settings");
+            provider->addItem(label, config.id);
+            provider->setItemData(provider->count() - 1, static_cast<int>(source), Qt::UserRole + 1);
+        }
+    }
+    auto *instruction = new QPlainTextEdit(&dialog);
+    instruction->setPlaceholderText(tr("Describe the presentation to create…"));
+    instruction->setMinimumHeight(150);
+    auto *status = new QLabel(&dialog);
+    status->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
+    auto *generate = buttons->addButton(tr("Generate preview"), QDialogButtonBox::AcceptRole);
+    form->addRow(tr("Provider"), provider);
+    form->addRow(tr("Description"), instruction);
+    form->addRow(QString(), status);
+    form->addRow(QString(), buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (provider->count() == 0) {
+        status->setText(tr("No AI providers are configured. Add one in Settings first."));
+        generate->setEnabled(false);
+    }
+
+    connect(generate, &QPushButton::clicked, &dialog, [&, generate]() {
+        const QString description = instruction->toPlainText().trimmed();
+        if (description.isEmpty()) {
+            status->setText(tr("Please describe the presentation first."));
+            instruction->setFocus();
+            return;
+        }
+        const QString providerId = provider->currentData().toString();
+        const auto source = static_cast<GoPrAiKeySource>(provider->currentData(Qt::UserRole + 1).toInt());
+        std::unique_ptr<GoPrAiProvider> owned =
+            GoPrAiProviderFactory::create(providerId, source, nullptr);
+        if (!owned) {
+            status->setText(tr("This provider is not configured correctly. Check Settings."));
+            return;
+        }
+        auto *ai = owned.release();
+        ai->setParent(&dialog);
+        generate->setEnabled(false);
+        buttons->button(QDialogButtonBox::Cancel)->setEnabled(false);
+        status->setText(tr("Contacting %1…").arg(ai->displayName()));
+        connect(ai, &GoPrAiProvider::finished, &dialog, [&, ai](const GoPrAiResult &result) {
+            ai->deleteLater();
+            if (!result.ok) {
+                generate->setEnabled(true);
+                buttons->button(QDialogButtonBox::Cancel)->setEnabled(true);
+                status->setText(tr("AI request failed: %1").arg(result.error));
+                return;
+            }
+            const QByteArray generated = QJsonDocument(result.presentation).toJson(QJsonDocument::Indented);
+            QDialog preview(&dialog);
+            preview.setWindowTitle(tr("Review AI presentation"));
+            preview.setMinimumSize(900, 620);
+            auto *previewLayout = new QVBoxLayout(&preview);
+            auto *hint = new QLabel(tr("Review the generated presentation. Nothing is saved until you confirm and choose a file."), &preview);
+            hint->setWordWrap(true);
+            previewLayout->addWidget(hint);
+            auto *columns = new QHBoxLayout;
+            auto *before = new QPlainTextEdit(&preview);
+            auto *after = new QPlainTextEdit(&preview);
+            before->setReadOnly(true);
+            after->setReadOnly(true);
+            before->setPlainText(QString::fromUtf8(QJsonDocument(seed.snapshot()).toJson(QJsonDocument::Indented)));
+            after->setPlainText(QString::fromUtf8(generated));
+            columns->addWidget(before);
+            columns->addWidget(after);
+            previewLayout->addLayout(columns);
+            auto *previewButtons = new QDialogButtonBox(QDialogButtonBox::Cancel, &preview);
+            auto *create = previewButtons->addButton(tr("Create presentation"), QDialogButtonBox::AcceptRole);
+            previewLayout->addWidget(previewButtons);
+            connect(previewButtons, &QDialogButtonBox::rejected, &preview, &QDialog::reject);
+            connect(create, &QPushButton::clicked, &preview, [&]() {
+                QFileDialog save(&preview, tr("Save AI presentation"), {},
+                                 tr("Presentations (*.json)"));
+                save.setAcceptMode(QFileDialog::AcceptSave);
+                save.setDefaultSuffix(QStringLiteral("json"));
+                if (!save.exec())
+                    return;
+                const QString path = save.selectedFiles().value(0);
+                if (path.isEmpty())
+                    return;
+                QSaveFile output(path);
+                if (!output.open(QIODevice::WriteOnly) || output.write(generated) != generated.size()
+                    || !output.commit()) {
+                    QMessageBox::warning(&preview, tr("AI presentation"), output.errorString());
+                    return;
+                }
+                emit addPresentation(path);
+                preview.accept();
+            });
+            if (preview.exec() == QDialog::Accepted) {
+                mStatus->setText(tr("AI presentation created."));
+                mStatus->show();
+                dialog.accept();
+            } else {
+                generate->setEnabled(true);
+                buttons->button(QDialogButtonBox::Cancel)->setEnabled(true);
+                status->setText(tr("Preview discarded. You can try another description."));
+            }
+        });
+        GoPrAiRequest request;
+        request.instruction = QStringLiteral(
+            "Create a complete Gorilla Presenter presentation from this description. "
+            "Return only one valid Gorilla Presenter JSON object. Preserve the supplied "
+            "settings and design structure unless the description asks otherwise. "
+            "Use concise HTML slides and do not use external resources unless explicitly requested.\n\n")
+            + description;
+        request.presentation = seed.snapshot();
+        ai->edit(request);
+    });
+    dialog.exec();
 }
 
 //-------------------------------------------------------------------------------------------------

@@ -4,8 +4,18 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <initializer_list>
 
 namespace {
+QPolygon polygon(std::initializer_list<QPoint> points)
+{
+    QPolygon result;
+    result.reserve(int(points.size()));
+    for (const auto &point : points)
+        result.append(point);
+    return result;
+}
+
 // Draw on a common 24-unit grid so the controls scale without a platform icon theme.
 class ControlIcon : public QIconEngine
 {
@@ -44,7 +54,7 @@ public:
                 p->scale(-1, 1);
             }
             p->drawLine(3, 12, 21, 12);
-            p->drawPolyline(QPolygon{{13, 4}, {21, 12}, {13, 20}});
+            p->drawPolyline(polygon({{13, 4}, {21, 12}, {13, 20}}));
             break;
         case Add:
         case Remove:
@@ -67,16 +77,16 @@ public:
             break;
         case Resume:
             p->setBrush(colour);
-            p->drawPolygon(QPolygon{{6, 4}, {20, 12}, {6, 20}});
+            p->drawPolygon(polygon({{6, 4}, {20, 12}, {6, 20}}));
             break;
         case SaveAs:
-            p->drawPolyline(QPolygon{{10, 21}, {3, 21}, {3, 3}, {16, 3}, {20, 7}, {20, 9}});
-            p->drawPolyline(QPolygon{{7, 3}, {7, 9}, {15, 9}, {15, 3}});
-            p->drawPolygon(QPolygon{{12, 21}, {13, 17}, {19, 11}, {22, 14}, {16, 20}});
+            p->drawPolyline(polygon({{10, 21}, {3, 21}, {3, 3}, {16, 3}, {20, 7}, {20, 9}}));
+            p->drawPolyline(polygon({{7, 3}, {7, 9}, {15, 9}, {15, 3}}));
+            p->drawPolygon(polygon({{12, 21}, {13, 17}, {19, 11}, {22, 14}, {16, 20}}));
             break;
         case Alarm:
             p->drawEllipse(QPoint(12, 13), 8, 8);
-            p->drawPolyline(QPolygon{{12, 8}, {12, 13}, {15, 15}});
+            p->drawPolyline(polygon({{12, 8}, {12, 13}, {15, 15}}));
             p->drawLine(2, 6, 6, 2);
             p->drawLine(18, 2, 22, 6);
             p->drawLine(6, 19, 4, 21);
@@ -84,7 +94,7 @@ public:
             break;
         case Reset:
             p->drawArc(QRectF(4, 4, 16, 16), -155 * 16, 310 * 16);
-            p->drawPolyline(QPolygon{{3, 3}, {3, 9}, {9, 9}});
+            p->drawPolyline(polygon({{3, 3}, {3, 9}, {9, 9}}));
             break;
         }
         p->restore();

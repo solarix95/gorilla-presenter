@@ -1,5 +1,6 @@
 #include <QDebug>
 #include <QFont>
+#include <QFontMetrics>
 #include <QTextDocument>
 #include <QTextCursor>
 #include "goprtextdocument.h"
@@ -19,6 +20,39 @@ QImage GoPrStandardRenderer::render(const GoPrPresentation &presentation, int sl
 
     QPainter p(&slide);
     renderSlide(p, slide.rect().size(), presentation, slideIndex);
+
+    const QString header = presentation.slideString(slideIndex, "header", QString()).toString();
+    const QString footer = presentation.slideString(slideIndex, "footer", QString()).toString();
+    if (!header.isEmpty() || !footer.isEmpty()) {
+        QFont font = p.font();
+        font.setPointSizeF(qMax(10.0, slide.height() / 45.0));
+        p.setFont(font);
+        p.setPen(QColor(0, 0, 0, 180));
+        const int marginX = qMax(8, slide.width() / 80);
+        const int marginY = qMax(8, slide.height() / 80);
+        const int lineHeight = QFontMetrics(font).height();
+        const QRect headerRect(marginX, marginY, slide.width() - 2 * marginX, lineHeight);
+        const QRect footerRect(marginX, slide.height() - marginY - lineHeight,
+                               slide.width() - 2 * marginX, lineHeight);
+        p.drawText(headerRect, Qt::AlignLeft | Qt::AlignTop, header);
+        p.drawText(footerRect, Qt::AlignLeft | Qt::AlignBottom, footer);
+    }
+
+    // Slide numbering is opt-in so existing presentations keep their exact
+    // appearance.  The number follows the playback position, including reveal
+    // steps, which is the position shown by the controller.
+    const QString numbering = presentation.slideString(slideIndex, "slide-numbering", "false").toString();
+    if (numbering.compare("true", Qt::CaseInsensitive) == 0 || numbering == "1") {
+        const QString format = presentation.slideString(slideIndex, "slide-number-format", "%1 / %2").toString();
+        const QString label = format.arg(slideIndex + 1).arg(presentation.slideCount());
+        QFont font = p.font();
+        font.setPointSizeF(qMax(10.0, slide.height() / 45.0));
+        p.setFont(font);
+        p.setPen(QColor(0, 0, 0, 180));
+        const QRect margin = slide.rect().adjusted(0, 0, -qMax(8, slide.width() / 80),
+                                                    -qMax(8, slide.height() / 80));
+        p.drawText(margin, Qt::AlignRight | Qt::AlignBottom, label);
+    }
 
     compositeBackground(slide,presentation, slideIndex);
     return slide;
@@ -150,4 +184,3 @@ void GoPrStandardRenderer::renderByWebView(QPainter &p, const QSize &size, const
 {
 
 }
-

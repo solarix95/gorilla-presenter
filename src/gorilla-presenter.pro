@@ -31,6 +31,7 @@ with_opencv {
 
 TARGET = gorilla-presenter
 TEMPLATE = app
+QT += network
 
 SOURCES += main.cpp\
     goprgeometrybuffer.cc \
@@ -41,6 +42,10 @@ SOURCES += main.cpp\
     goprabstractsource.cc \
     goprfilesource.cc \
     goprdecktools.cc \
+    gopreditordeck.cc \
+    gopraiprovider.cc \
+    gopraiprovidersettings.cc \
+    goprlanguage.cc \
     gopricons.cc \
     goprslideeditor.cc \
     transitions/goprtransition.cc \
@@ -66,6 +71,10 @@ HEADERS  += \
     goprabstractsource.h \
     goprfilesource.h \
     goprdecktools.h \
+    gopreditordeck.h \
+    gopraiprovider.h \
+    gopraiprovidersettings.h \
+    goprlanguage.h \
     gopricons.h \
     transitions/goprtransition.h \
     transitions/goprslidetransition.h \
@@ -88,3 +97,18 @@ FORMS    += gopreditor.ui
 RESOURCES += \
     resources.qrc
 
+TRANSLATIONS += \
+    translations/gorilla-presenter_de.ts \
+    translations/gorilla-presenter_en.ts
+
+# Linux desktop integration.  The application itself remains usable without
+# installing these optional metadata files (for example from a build tree).
+isEmpty(PREFIX): PREFIX = /usr/local
+target.path = $$PREFIX/bin
+desktop.path = $$PREFIX/share/applications
+desktop.files = $$PWD/../packaging/gorilla-presenter.desktop
+mime.path = $$PREFIX/share/mime/packages
+mime.files = $$PWD/../packaging/application-x-gorilla-presenter.xml
+icon.path = $$PREFIX/share/icons/hicolor/48x48/apps
+icon.files = $$PWD/resources/icons8-gorilla-50.png
+INSTALLS += target desktop mime icon

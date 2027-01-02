@@ -11,6 +11,8 @@
 #include "transitions/goprtransition.h"
 
 class GoPrImageStream;
+class QLabel;
+class AnnotationOverlay;
 class GoPrOpenglViewer : public Qtr3dWidget
 {
     Q_OBJECT
@@ -32,6 +34,8 @@ protected:
     void preparePainting() override;
     virtual void wheelEvent(QWheelEvent *);
     virtual void keyPressEvent(QKeyEvent *e);
+    virtual void mouseMoveEvent(QMouseEvent *e);
+    virtual void resizeEvent(QResizeEvent *e);
 
 signals:
     void viewerReady();
@@ -69,6 +73,8 @@ private:
     void createTransition();
     void cleanupTransitions();
     void drawPreviewBackground(const QColor &color);
+    void setLaserPointerVisible(bool visible);
+    void setAnnotationMode(bool enabled);
 
     bool                mPhong = false;
     GoPrTransitions     mTransitions;
@@ -87,6 +93,8 @@ private:
     Transition          mTransitionType;
     int                 mDurationMs = GoPrTransition::DefaultDurationMs;
     bool                mTransitioning = false;
+    QLabel             *mLaserPointer = nullptr;
+    AnnotationOverlay  *mAnnotations = nullptr;
 };
 
 #endif // GOPROPENGLPLAYER_H

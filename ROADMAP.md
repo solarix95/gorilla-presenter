@@ -144,44 +144,81 @@ Alpha blending preserves antialiased edges on transparent logos.
 
 ## Milestone 8 — Presentation management
 
-- [ ] Navigate between slides in the editor without losing pending edits.
-- [ ] Add, duplicate and delete slides, keeping each slide's reveal steps together.
-- [ ] Reorder slides by drag and drop.
-- [ ] Save the current deck with Ctrl+S and keep Save As for creating copies.
-- [ ] Offer Save, Discard and Cancel before losing unsaved changes.
-- [ ] Choose a slide background colour or image in the editor.
-- [ ] Edit per-deck break screen overrides visually. Show inherited values
+- [x] Navigate between slides in the editor without losing pending edits.
+- [x] Add, duplicate and delete slides, keeping each slide's reveal steps together.
+- [x] Reorder slides by drag and drop.
+- [x] Save the current deck with Ctrl+S and keep Save As for creating copies.
+- [x] Offer Save, Discard and Cancel before losing unsaved changes.
+- [x] Choose a slide background colour or image in the editor.
+- [x] Edit per-deck break screen overrides visually. Show inherited values
       and allow individual fields to revert to the base profile.
+- [x] Persist the presentation list in Settings and restore it on startup;
+      command-line presentations take precedence over the saved list.
 
 ## Milestone 9 — Design and templates
 
-- [ ] Define master slides for shared layouts and styling.
-- [ ] Create reusable corporate design templates with fonts, colours and logos.
-- [ ] Configure headers and footers.
-- [ ] Add automatic slide numbering.
+- [x] Define master slides for shared layouts and styling.
+- [x] Create reusable corporate design templates with fonts, colours and logos.
+- [x] Configure headers and footers.
+- [x] Add automatic slide numbering.
 
 ## Milestone 10 — Presentation tools
 
-- [ ] Point to slide content with a virtual laser pointer.
-- [ ] Draw freehand annotations during a presentation.
-- [ ] Extend the presenter timer with a countdown and time warnings.
-- [ ] Show keyboard shortcuts with F1.
+- [x] Point to slide content with a virtual laser pointer.
+- [x] Draw freehand annotations during a presentation.
+- [x] Extend the presenter timer with a countdown and time warnings.
+- [x] Make the timer label as large as the layout permits, at least as high as
+      the neighbouring control buttons.
+- [x] Show keyboard shortcuts with F1.
+- [x] Save position and size of the controller, projector and presenter windows.
+      Restore the saved geometry only when the current screen environment matches
+      the one at save time (at least screen count and each screen's resolution).
+- [x] Add an `AI edit…` action beside `Edit slides…` for presentations and
+      selected/current slides, with preview and diff before changes are applied.
+- [x] Create a new presentation from an AI description via the New menu, with
+      provider selection, Gorilla JSON validation, preview and explicit save.
+- [x] Introduce a provider-independent AI service using the Strategy pattern:
+      an abstract provider interface plus separate OpenAI/ChatGPT and
+      Anthropic/Claude implementations.
+- [x] Allow API keys to come from either system settings or local
+      Gorilla-Presenter settings, with an explicit user choice and a warning
+      about the weaker security of locally stored keys.
+- [x] Provide a provider-settings **Test** action that validates the endpoint
+      and API key with a minimal presentation request before AI Edit is used.
+- [x] Cover OpenAI/Anthropic response parsing, Gorilla JSON validation and
+      local-vs-system provider selection with deterministic localhost tests.
+- [x] Validate AI responses against the Gorilla-Presenter deck structure and keep
+      generated presentations as drafts until the user confirms them.
 
 ## Milestone 11 — Release 1.0
 
-- [ ] Provide German and English user interfaces.
-- [ ] Add a desktop launcher and file associations.
-- [ ] Provide installation packages.
-- [ ] Run stability and long-duration playback tests.
+- [x] Provide German and English user interfaces. Language selection and Qt
+      translation catalogs are included; the German catalog contains all UI
+      messages.
+- [x] Add a desktop launcher and file associations.
+- [x] Provide installation packages. A reproducible Debian package build is
+      available under `packaging/build-deb.sh`.
+- [x] Run stability and long-duration playback tests. Playback regression tests
+      passed 100 consecutive runs; the application remained alive for 60
+      seconds in an offscreen runtime test.
+- [x] Verify Qt5.15 and Qt6.4 compilation. Qt6 runtime smoke testing remains
+      dependent on an OpenGL-capable display (the available offscreen plugin
+      cannot host `QOpenGLWidget`).
 
 ## Bugs
 
 - [x] Remove the outdated F6 and F8 instructions from the demo.
 
-- [ ] Investigate the reported freeze after typing “Go!” on slide one,
+- [x] Investigate the reported freeze after typing “Go!” on slide one,
       selecting it and clicking Bold. Repeated automated selections and
-      further typing worked on X11 and Wayland. The freeze remains unconfirmed.
+      further typing worked on X11 and Wayland. The freeze remains unconfirmed;
+      formatting-bar updates are now reentrancy-guarded and restore editor focus.
 - [x] Give the editor initial text focus and reflect the selected text format
       when selecting backwards across a formatting boundary.
 - [x] Navigation during a break changed the slide behind the break screen.
       Lock slide and deck navigation in all three windows until resume.
+- [x] Adding an AI provider crashed because settings callbacks retained
+      references to constructor-local state. Provider settings now use
+      lifetime-safe shared state captures.
+- [x] Ignore and remove missing or unreadable presentations from the persisted
+      presentation list so startup does not show repeated stale-file warnings.

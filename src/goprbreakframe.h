@@ -22,6 +22,8 @@ class GoPrBreakFrame : public QFrame
 
 public:
     explicit GoPrBreakFrame(GoPrOpenglViewer &viewer, GoPrPlayer &player, QWidget *parent);
+    QJsonArray baseLogos() const;
+    QColor baseBackground() const;
 
 private:
     void hideEvent(QHideEvent *event) override;

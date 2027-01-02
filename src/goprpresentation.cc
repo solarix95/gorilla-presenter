@@ -48,6 +48,7 @@ bool GoPrPresentation::fromVariant(const QVariant &variant)
         return false;
     }
     const auto slides = map.value("slides").toList();
+    const QVariantMap masters = map.value("masters").toMap();
     QVariantList steps;
     for (int i = 0; i < slides.size(); ++i) {
         if (slides.at(i).userType() != QMetaType::QVariantMap) {
@@ -55,6 +56,21 @@ bool GoPrPresentation::fromVariant(const QVariant &variant)
             return false;
         }
         auto slide = slides.at(i).toMap();
+        // A slide may inherit a reusable layout from the top-level masters
+        // map.  Explicit slide fields always win over master values.
+        const QString masterName = slide.value("master").toString();
+        if (!masterName.isEmpty()) {
+            const QVariant masterValue = masters.value(masterName);
+            if (masterValue.userType() != QMetaType::QVariantMap) {
+                mLastError = tr("Slide %1 references unknown master '%2'.").arg(i + 1).arg(masterName);
+                return false;
+            }
+            const QVariantMap master = masterValue.toMap();
+            for (auto it = master.cbegin(); it != master.cend(); ++it) {
+                if (!slide.contains(it.key()))
+                    slide.insert(it.key(), it.value());
+            }
+        }
         const auto reveal = slide.value("reveal", QVariantList());
         if (reveal.userType() != QMetaType::QVariantList) {
             mLastError = tr("Slide %1 needs an array of HTML fragments for reveal.").arg(i + 1);
@@ -211,4 +227,3 @@ QString GoPrPresentation::resourceContent(const QString &name, bool binaryData) 
         emit resourceUnavailable(name);
     return data;
 }
-

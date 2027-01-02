@@ -189,7 +189,8 @@ GoPrBreakFrame::GoPrBreakFrame(GoPrOpenglViewer &viewer, GoPrPlayer &player, QWi
         box->setDecimals(3);
         box->setSingleStep(step);
         box->setKeyboardTracking(false);
-        connect(box, &QDoubleSpinBox::valueChanged, this, &GoPrBreakFrame::storeLogo);
+        connect(box, QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+                this, &GoPrBreakFrame::storeLogo);
         return box;
     };
     // Allow positions and sizes far beyond the initial view. Half a turn
@@ -216,7 +217,8 @@ GoPrBreakFrame::GoPrBreakFrame(GoPrOpenglViewer &viewer, GoPrPlayer &player, QWi
     mStatus->setWordWrap(true);
     layout->addWidget(mStatus, 5, 0, 1, 5);
 
-    connect(mSelector, &QComboBox::currentIndexChanged, this, &GoPrBreakFrame::showLogo);
+    connect(mSelector, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &GoPrBreakFrame::showLogo);
     connect(mAdd, &QPushButton::clicked, this, [this]() {
         mDefaults.append(GoPrBreakProfile::newLogo());
         selectSource();
@@ -290,6 +292,16 @@ void GoPrBreakFrame::readArguments()
 const QJsonArray &GoPrBreakFrame::logos() const
 {
     return mCommand->isChecked() ? mArguments : mDefaults;
+}
+
+QJsonArray GoPrBreakFrame::baseLogos() const
+{
+    return logos();
+}
+
+QColor GoPrBreakFrame::baseBackground() const
+{
+    return background();
 }
 
 //-------------------------------------------------------------------------------------------------

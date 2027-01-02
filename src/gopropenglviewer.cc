@@ -3,8 +3,64 @@
 #include <libqtr3d/qtr3dmesh.h>
 #include <libqtr3d/qtr3dgeometrystate.h>
 #include <QIcon>
+#include <QLabel>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+
+class AnnotationOverlay : public QWidget
+{
+public:
+    explicit AnnotationOverlay(QWidget *parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_NoSystemBackground);
+        setMouseTracking(true);
+    }
+
+    void setActive(bool active)
+    {
+        mActive = active;
+        setAttribute(Qt::WA_TransparentForMouseEvents, !active);
+        update();
+    }
+    void clear()
+    {
+        mPaths.clear();
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPen pen(QColor(255, 215, 0, 230), 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        for (const QPainterPath &path : mPaths)
+            painter.drawPath(path);
+    }
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (!mActive || event->button() != Qt::LeftButton)
+            return;
+        mPaths.append(QPainterPath(event->pos()));
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!mActive || !(event->buttons() & Qt::LeftButton) || mPaths.isEmpty())
+            return;
+        mPaths.last().lineTo(event->pos());
+        update();
+    }
+
+private:
+    bool mActive = false;
+    QVector<QPainterPath> mPaths;
+};
 #include "gopropenglviewer.h"
 #include "transitions/goprslidetransition.h"
 #include "transitions/goprcubetransition.h"
@@ -17,6 +73,19 @@ GoPrOpenglViewer::GoPrOpenglViewer()
 {
     setWindowIcon(QIcon(":resources/icons8-gorilla-50.png"));
     setWindowTitle("Gorilla Projector");
+    setMouseTracking(true);
+    mLaserPointer = new QLabel(this);
+    mLaserPointer->setObjectName("laserPointer");
+    mLaserPointer->setFixedSize(24, 24);
+    mLaserPointer->setStyleSheet(QStringLiteral(
+        "background: rgba(230, 25, 25, 220); border: 2px solid white; border-radius: 12px;"));
+    mLaserPointer->setAttribute(Qt::WA_TransparentForMouseEvents);
+    mLaserPointer->hide();
+    mAnnotations = new AnnotationOverlay(this);
+    mAnnotations->setObjectName("annotationOverlay");
+    mAnnotations->setGeometry(rect());
+    mAnnotations->setEnabled(false);
+    mAnnotations->raise();
     // Keep the original framing and park the slide behind the camera for breaks.
     constexpr float presentationZ = -7.0f;
     constexpr float parkedZ = 1.0f;
@@ -106,6 +175,20 @@ void GoPrOpenglViewer::wheelEvent(QWheelEvent *e)
     mPosZ[0] += e->angleDelta().y() / unitsPerStep;
 }
 
+void GoPrOpenglViewer::mouseMoveEvent(QMouseEvent *e)
+{
+    if (mLaserPointer && mLaserPointer->isVisible())
+        mLaserPointer->move(e->pos() - QPoint(mLaserPointer->width() / 2, mLaserPointer->height() / 2));
+    Qtr3dWidget::mouseMoveEvent(e);
+}
+
+void GoPrOpenglViewer::resizeEvent(QResizeEvent *event)
+{
+    Qtr3dWidget::resizeEvent(event);
+    if (mAnnotations)
+        mAnnotations->setGeometry(rect());
+}
+
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::keyPressEvent(QKeyEvent *e)
 {
@@ -128,6 +211,9 @@ void GoPrOpenglViewer::keyPressEvent(QKeyEvent *e)
             setWindowState(windowState() & ~Qt::WindowFullScreen);
         break;
     case Qt::Key_S:      setShader(!mPhong); break;
+    case Qt::Key_L:      setLaserPointerVisible(!mLaserPointer->isVisible()); break;
+    case Qt::Key_A:      setAnnotationMode(!mAnnotations->isEnabled()); break;
+    case Qt::Key_E:      if (mAnnotations->isEnabled()) mAnnotations->clear(); break;
     }
 
     // Keep projector controls available during a break, but freeze the return position.
@@ -143,15 +229,36 @@ void GoPrOpenglViewer::keyPressEvent(QKeyEvent *e)
     }
 }
 
+void GoPrOpenglViewer::setLaserPointerVisible(bool visible)
+{
+    if (!mLaserPointer)
+        return;
+    mLaserPointer->setVisible(visible);
+    if (visible)
+        mLaserPointer->raise();
+}
+
+void GoPrOpenglViewer::setAnnotationMode(bool enabled)
+{
+    if (!mAnnotations)
+        return;
+    mAnnotations->setEnabled(enabled);
+    mAnnotations->setActive(enabled);
+    if (enabled)
+        mAnnotations->raise();
+}
+
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::toSlide(const QImage &image)
 {
+    if (mAnnotations) mAnnotations->clear();
     createTransition(image,GoPrTransition::Left);
 }
 
 //-------------------------------------------------------------------------------------------------
 void GoPrOpenglViewer::fromSlide(const QImage &image)
 {
+    if (mAnnotations) mAnnotations->clear();
     createTransition(image,GoPrTransition::Right);
 }
 
@@ -334,4 +441,3 @@ void GoPrOpenglViewer::cleanupTransitions()
         update();
     }
 }
-

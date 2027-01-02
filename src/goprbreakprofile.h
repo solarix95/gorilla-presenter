@@ -32,6 +32,11 @@ inline bool validVector(const QString &value)
 
 struct Overlay
 {
+    Overlay(const QJsonArray &logos, const QColor &background)
+        : logos(logos), background(background)
+    {
+    }
+
     QJsonArray logos;
     QColor background;
     bool invalid = false;

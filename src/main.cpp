@@ -3,10 +3,14 @@
 
 #include <QApplication>
 #include <QColor>
+#include "goprlanguage.h"
 
 int main(int argc, char *argv[])
 {
+    QCoreApplication::setOrganizationName(QStringLiteral("GorillaPresenter"));
+    QCoreApplication::setApplicationName(QStringLiteral("Gorilla Presenter"));
     QApplication a(argc, argv);
+    goPrInstallLanguage(a);
 
     GoPrController w;
 

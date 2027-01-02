@@ -10,7 +10,9 @@ shows the slides while you control the presentation.
 1. Start Gorilla Presenter without arguments. The **Controller** is for you.
    The **Projector** shows what the audience sees. Use the arrows to try the
    four-slide [rehearsal](src/demos/hello.json).
-2. Choose **New…** in the controller and save the [two-slide template](src/demos/starter.json).
+2. Choose **New…** in the controller, select a starter or corporate template,
+   and save the resulting presentation. The built-in [two-slide starter](src/demos/starter.json)
+   and [corporate template](src/demos/corporate.json) can also be copied directly.
    The new deck becomes active. Use **Open…** for an existing presentation.
 3. Click **⋮** in its row and choose **Edit slide…**. Replace the title and
    name. Choose **Save as…** and add the saved copy to the list when prompted.
@@ -25,6 +27,19 @@ shows the slides while you control the presentation.
 Open **⚙ Settings** to configure transitions, camera devices and the break
 design. You can keep this window open while using the controller. The
 pause button and presentation/camera switch stay in the bottom bar.
+The same settings window contains the language selector (system language,
+English or German); restart Gorilla Presenter after changing it.
+
+The presentation list is stored in the application settings and restored on
+the next start. Presentations supplied on the command line take precedence;
+the built-in demo is not added to the stored list.
+
+On Linux, `make install` also installs a desktop launcher and associates files
+ending in `.gorilla.json` with Gorilla Presenter. The install prefix defaults
+to `/usr/local`; choose another one with `qmake PREFIX=/path/to/prefix`.
+For a Debian package, run `packaging/build-deb.sh --libqtr3d /path/to/libqtr3d`;
+the resulting package is written to `packaging/` and includes the launcher,
+MIME association and icon.
 
 ## Create a two-slide talk in JSON
 
@@ -71,6 +86,15 @@ then focus the projector and press **F11** for full screen.
   `htmlstyle`, `html-scale`, `background` and `clearcolor`. The background
   fills the slide with a colour or a stretched JPG or PNG image. The clear
   colour shows around the slide during transitions.
+- **Master slides.** Define reusable layouts in a top-level `masters` object
+  and reference one from a slide with `"master": "name"`. Slide fields override
+  inherited master fields, so a master can provide fonts, colours, logos,
+  headers and footers without preventing local adjustments.
+- **Slide numbers.** Set `"slide-numbering": true` in `settings` to show an
+  unobtrusive `current / total` number. Use `slide-number-format` to customize
+  it, for example `"Folie %1 von %2"`.
+- **Headers and footers.** Set optional `header` and `footer` strings in
+  `settings`; individual slides may override either value.
 - **Portable resources.** Keep files beside the presentation or embed them in
   the top-level `resources` array. Each entry has a `name` and `content`.
   Use plain text for HTML and Base64 for images. Embedded names take priority.
@@ -108,6 +132,29 @@ while rehearsing. It starts off. Save the JSON again after changing an external
 image or text file. The player keeps the current slide number where possible
 and shows the last remaining slide if the deck shrinks. Invalid JSON leaves
 the previous deck in place. Reloads wait until a break or camera feed ends.
+
+### AI edit
+
+Right-click a saved presentation and choose **AI edit…**. Select a configured
+OpenAI/ChatGPT or Anthropic/Claude provider (the entry indicates whether it
+comes from local or system settings), choose the whole presentation or the
+current slide, and describe the desired changes. API keys can come from system
+settings or local Gorilla-Presenter settings; local keys are stored unencrypted
+and are clearly identified as less secure. The generated JSON is validated and shown in a
+before/after preview. Nothing is written until **Apply changes** is confirmed,
+and the source is rechecked immediately before the atomic save.
+
+Configure providers first under **Settings → AI providers**. The list starts
+empty; **Add…** creates an OpenAI/ChatGPT or Anthropic/Claude entry with its
+endpoint URL, API key, model and maximum token count. The AI-edit dialog only
+shows providers that have been configured there. Use **Test** beside the
+provider list to send a minimal request and verify the endpoint and API key
+before opening AI Edit.
+
+Choose **New… → AI — create from a description** to generate a new presentation
+from a natural-language brief. Gorilla Presenter sends a starter deck as format
+context, validates the returned JSON, shows a complete before/after preview and
+only writes the selected file after **Create presentation** is confirmed.
 
 ### Edit a slide visually
 
@@ -336,23 +383,39 @@ the selected profile. Leave rotation enabled to see both sides.
 
 ## Build and development status
 
+### Desktop integration (Linux)
+
+The repository includes a desktop entry and a dedicated `*.gorilla.json` MIME
+type under `packaging/`. Install them for the current user after building:
+
+```sh
+mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/mime/packages"
+install -m 644 packaging/gorilla-presenter.desktop "$HOME/.local/share/applications/"
+install -m 644 packaging/application-x-gorilla-presenter.xml "$HOME/.local/share/mime/packages/"
+update-mime-database "$HOME/.local/share/mime"
+update-desktop-database "$HOME/.local/share/applications"
+```
+
+The desktop file expects `gorilla-presenter` on `PATH` and passes selected
+presentations as command-line arguments.
+
 Edit presentations in a text editor and load them through **Open…** or the
 command line.
 
 The [qmake project](src/gorilla-presenter.pro) includes libqtr3d from source.
 Place the two checkouts side by side so that `../libqtr3d/libqtr3d.pro`
-exists relative to the repository root. Use Qt 6 with Widgets,
+exists relative to the repository root. Qt 5.15 and Qt 6 are supported with Widgets,
 OpenGL and OpenGL Widgets. qmake enables video and camera support
 (`with_opencv`) when it finds `opencv2/videoio.hpp` in the supplied include
 paths, `/usr/include/opencv4` or `/usr/local/include/opencv4`. This requires
-the OpenCV core and videoio libraries at link time. The tested versions are
-Qt 6.4.2 and OpenCV 4.6.
+the OpenCV core and videoio libraries at link time. The compatibility build is
+tested with Qt 5.15.13; Qt 6 remains supported through version-conditional code paths.
 
 Use a fresh build
 directory when switching configurations. Without OpenCV, stream slides show
 their HTML over the clear colour and streamed logo faces are skipped.
 
-From the repository root, with Qt 6 qmake on your path, run
+From the repository root, with the desired Qt qmake on your path, run
 
 ```sh
 mkdir -p build
