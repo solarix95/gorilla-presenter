@@ -1,0 +1,26 @@
+{
+  "settings": {
+    "size": "1280x720",
+    "background": "#f5f7fa",
+    "clearcolor": "#102a43",
+    "html-scale": 3
+  },
+  "masters": {
+    "corporate": {
+      "background": "#f5f7fa",
+      "htmlstyle": "h1 { color: #102a43; } h2 { color: #247ba0; } p, li { color: #243b53; }",
+      "header": "GORILLA PRESENTER · CORPORATE TEMPLATE",
+      "footer": "Company name · Replace this footer"
+    }
+  },
+  "slides": [
+    {
+      "master": "corporate",
+      "html": "<h1>Presentation title</h1><p>Subtitle · Author · Date</p>"
+    },
+    {
+      "master": "corporate",
+      "html": "<h2>Key points</h2><ul><li>Replace this text with your first point.</li><li>Add your logo as a slide image.</li><li>Adjust the master or individual slides as needed.</li></ul>"
+    }
+  ]
+}
